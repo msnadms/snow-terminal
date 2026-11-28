@@ -47,7 +47,7 @@ const defaultDigitModifiers: Record<PresetDigitAction, string> = {
 }
 
 const uaData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData
-const isMac = /mac/i.test(uaData?.platform ?? navigator.userAgent)
+export const isMac = /mac/i.test(uaData?.platform ?? navigator.userAgent)
 
 function normalizeKey(raw: string): string {
   const key = raw.toLowerCase()

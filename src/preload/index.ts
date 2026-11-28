@@ -27,6 +27,7 @@ import type { AgentsResult } from '../main/agents'
 import type { HooksResult, HooksState } from '../main/hooks'
 import type { SnowignoreResult } from '../main/snowignore'
 import type { DirListing, SearchResult } from '../main/files'
+import type { CodeSearchResult } from '../main/codeSearch'
 import type { Editor, EditorAvailability } from '../main/editors'
 import type { SnowconfigResult, Layout, Preset } from '../main/snowconfig'
 
@@ -216,6 +217,11 @@ const files = {
   }
 }
 
+const code = {
+  search: (root: string, word: string): Promise<CodeSearchResult> =>
+    ipcRenderer.invoke('code:search', root, word)
+}
+
 const editor = {
   available: (): Promise<EditorAvailability> => ipcRenderer.invoke('editor:available'),
   open: (editor: Editor, cwd: string, path: string, line?: number): Promise<void> =>
@@ -354,6 +360,7 @@ const api = {
   browser,
   git,
   files,
+  code,
   editor,
   workflow,
   theme,

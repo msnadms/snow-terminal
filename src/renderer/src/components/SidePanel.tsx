@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import { panelViews, type PanelView } from '../appModel'
 import CodeLinksList, { type CodeLinksListProps } from './CodeLinksList'
+import CodeSearchResults, { type CodeSearchResultsProps } from './CodeSearchResults'
 import FileTree, { type FileTreeProps } from './FileTree'
 import GitView, { type GitViewProps } from './GitPanel'
 
@@ -21,6 +22,7 @@ interface SidePanelProps {
   git: GitViewProps
   files: FileTreeProps
   links: CodeLinksListProps
+  search: CodeSearchResultsProps
 }
 
 function SidePanel({
@@ -32,7 +34,8 @@ function SidePanel({
   onViewChange,
   git,
   files,
-  links
+  links,
+  search
 }: SidePanelProps): React.JSX.Element {
   const tabs: Record<PanelView, PanelTab> = {
     git: {
@@ -51,6 +54,11 @@ function SidePanel({
       icon: '\u{f0339}',
       title: 'Code links',
       render: () => <CodeLinksList {...links} />
+    },
+    search: {
+      icon: '\u{f002}',
+      title: 'Search results',
+      render: () => <CodeSearchResults {...search} />
     }
   }
   const style: React.CSSProperties | undefined = collapsed

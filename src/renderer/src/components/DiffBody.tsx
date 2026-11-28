@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Diff, Hunk, parseDiff, useTokenizeWorker } from 'react-diff-view'
-import type { FileData, GutterOptions, ViewType } from 'react-diff-view'
+import type {
+  ChangeData,
+  ChangeEventArgs,
+  EventMap,
+  FileData,
+  GutterOptions,
+  ViewType
+} from 'react-diff-view'
 import {
   fileIndexFor,
   firstChangedLine,
@@ -12,6 +19,7 @@ import { languageFor } from '@renderer/syntax'
 import { tokenizeWorker } from '@renderer/tokenizeWorker'
 import { hasEditor, useEditors, type EditorAvailability } from '@renderer/useEditors'
 import OpenInEditor from './OpenInEditor'
+import { useWordSearch, type SearchTarget } from './useWordSearch'
 import 'react-diff-view/style/index.css'
 
 type GitCommitDetail = Awaited<ReturnType<typeof window.api.git.show>>
@@ -21,6 +29,12 @@ type GitBlameResult = Awaited<ReturnType<typeof window.api.git.blame>>
 const noHunks: FileData['hunks'] = []
 const noSelection: string[] = []
 const noPaths: ReadonlySet<string> = new Set()
+
+function newLineOf(change: ChangeData, side: ChangeEventArgs['side']): number | undefined {
+  if (change.type === 'insert') return change.lineNumber
+  if (change.type === 'normal' && side !== 'old') return change.newLineNumber
+  return undefined
+}
 
 export interface DiffStaging {
   busy: boolean
@@ -150,6 +164,27 @@ function DiffFile({
     )
   }
 
+  const wordSearch = useWordSearch('.diff-code')
+  const { enabled: searchable, onClick: onWordClick, onContextMenu: onWordMenu } = wordSearch
+  const codeEvents = useMemo((): EventMap | undefined => {
+    if (!searchable) return undefined
+    const target = (change: ChangeData, side: ChangeEventArgs['side']): SearchTarget => ({
+      root: cwd,
+      file: file.path,
+      line: worktreeLines ? newLineOf(change, side) : undefined
+    })
+    return {
+      onClick: ({ change, side }, event) => {
+        if (change)
+          onWordClick(event, (event.target as Element).closest('.diff-code'), target(change, side))
+      },
+      onContextMenu: ({ change, side }, event) => {
+        if (change)
+          onWordMenu(event, (event.target as Element).closest('.diff-code'), target(change, side))
+      }
+    }
+  }, [searchable, onWordClick, onWordMenu, cwd, file.path, worktreeLines])
+
   const toggleCollapsed = (): void => {
     onCollapse(file.path, !collapsed)
     if (!collapsed) {
@@ -227,7 +262,12 @@ function DiffFile({
         )}
       </div>
       {!collapsed && (
-        <div className="commit-file-body">
+        <div
+          className="commit-file-body"
+          onMouseMove={wordSearch.onMouseMove}
+          onMouseLeave={wordSearch.onMouseLeave}
+        >
+          {wordSearch.menu}
           {diff && diff.hunks.length > 0 ? (
             <Diff
               className={hasBlame ? 'diff-blame' : undefined}
@@ -237,6 +277,7 @@ function DiffFile({
               tokens={tokens}
               selectedChanges={selected}
               renderGutter={renderGutter}
+              codeEvents={codeEvents}
             >
               {(hunks) => hunks.map((hunk) => <Hunk key={hunk.content} hunk={hunk} />)}
             </Diff>

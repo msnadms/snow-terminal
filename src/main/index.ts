@@ -7,6 +7,7 @@ import { registerPtyHandlers, disposeAllPty } from './pty'
 import { registerBrowserHandlers, disposeAllBrowser } from './browser'
 import { registerLocalhostHandlers } from './localhost'
 import { registerFileHandlers, disposeFileWatchers } from './files'
+import { registerCodeSearchHandlers } from './codeSearch'
 import { registerEditorHandlers } from './editors'
 import { registerGitHandlers, disposeGitWatchers } from './git'
 import { registerWorkflowHandlers } from './workflow'
@@ -91,6 +92,7 @@ app.whenReady().then(() => {
   registerBrowserHandlers()
   registerLocalhostHandlers()
   registerFileHandlers()
+  registerCodeSearchHandlers()
   registerEditorHandlers()
   initRegistry()
   registerGitHandlers()

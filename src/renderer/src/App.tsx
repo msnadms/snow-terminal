@@ -23,6 +23,7 @@ import { useAppNotices } from './useAppNotices'
 import { useCollapsiblePane } from './useCollapsiblePane'
 import { useRepoDiscovery } from './useRepoDiscovery'
 import { useRunningCommands } from './useRunningCommands'
+import { CodeSearchContext, useCodeSearch } from './useCodeSearch'
 import { useSnowconfig, visiblePresetEntries, type Preset } from './useSnowconfig'
 import { useTabGroups } from './useTabGroups'
 import type { WorkflowReviewTarget } from './workflowRows'
@@ -51,6 +52,7 @@ import {
   type TabTurn,
   type AppPage,
   type CodeLinkTarget,
+  type FileLocation,
   type CommandItem,
   type Overlay,
   type Pane,
@@ -381,29 +383,44 @@ function App(): React.JSX.Element {
   )
 
   const openFile = useCallback(
-    ({ root, path }: { root: string; path: string }): void => {
+    ({ root, path, line }: FileLocation): void => {
       const existing = tabsRef.current.find(
         (t) => t.kind === 'file' && t.cwd === root && t.path === path
       )
       if (existing) {
         setTabs((prev) =>
           prev.map((t) =>
-            t.id === existing.id && t.kind === 'file' ? { ...t, treeCwd: filesCwd } : t
+            t.id === existing.id && t.kind === 'file'
+              ? { ...t, treeCwd: filesCwd, line, lineKey: Date.now() }
+              : t
           )
         )
         setPanelChoices((prev) => ({
           ...prev,
-          [existing.id]: choosePanel(prev[existing.id], 'files', {})
+          [existing.id]: choosePanel(prev[existing.id], panelView, {})
         }))
         setActiveId(existing.id)
         return
       }
       const id = nextIdRef.current++
-      setPanelChoices((prev) => ({ ...prev, [id]: { view: 'files', seen: {} } }))
-      openTab({ kind: 'file', id, cwd: root, path, treeCwd: filesCwd })
+      setPanelChoices((prev) => ({ ...prev, [id]: { view: panelView, seen: {} } }))
+      openTab({ kind: 'file', id, cwd: root, path, treeCwd: filesCwd, line, lineKey: Date.now() })
     },
-    [openTab, filesCwd]
+    [openTab, filesCwd, panelView]
   )
+
+  const showSearch = useCallback(
+    (key: number): void => {
+      setPanelChoices((prev) => ({
+        ...prev,
+        [key]: choosePanel(prev[key], 'search', panelSignals)
+      }))
+      if (key === panelKey && gitPane.collapsed) gitPane.restore()
+    },
+    [panelKey, panelSignals, gitPane]
+  )
+
+  const codeSearch = useCodeSearch(openFile, showSearch, panelKey)
 
   const openReview = useCallback(
     (targets: WorkflowReviewTarget[]): void => {
@@ -782,222 +799,231 @@ function App(): React.JSX.Element {
   const mountedTabs = useMemo(() => [...tabs].sort((a, b) => a.id - b.id), [tabs])
 
   return (
-    <div className="app">
-      <PaneBoundary label="Action bar" className="pane-error-bar">
-        <ActionBar
-          cwd={actionCwd}
-          repoName={activeRepo?.name}
-          repoCount={actionRepos.length}
-          onSwitchRepo={switchRepo}
-          frozen={frozen !== null}
-          onFreeze={(on) => setFrozen(on ? { entries: repoEntries } : null)}
-          onOpenPullRequest={(url) => openBrowser(url)}
-          onOpenWorktree={openWorktree}
-          onCloseWorktree={closeWorktree}
-          onManageWorkflows={openWorkflows}
-          agentSessions={workflowAgentSessions}
-          keybinds={keybinds}
-        />
-      </PaneBoundary>
-      <div className="content">
-        <div className="terminal-area">
-          <TabBar
-            sessions={sessionItems}
-            activeId={activeId}
-            labels={labels}
-            statuses={tabStatuses}
-            onSelect={setActiveId}
-            onClose={closeSession}
-            onCloseGroup={closeSessions}
-            onAddGroup={addSession}
-            onReorder={reorderTab}
-            onReorderGroup={reorderTabGroup}
-            onAdd={addDefaultSession}
-            onOpenBrowser={openBlankBrowser}
-            onOpenWorkflows={openWorkflows}
-            onSplit={splitActiveBlank}
-            presets={visiblePresets}
-            onSplitWithPreset={splitActive}
-            onSplitWithBrowser={openBrowserSplit}
-            getSplitMenuPosition={getSplitMenuPosition}
-            onToggleCommand={toggleCommand}
-            onAddCommand={managePresetIndex >= 0 ? addCommand : undefined}
-            onRemoveCommand={removeCommand}
-            commands={commandItems}
-            running={running}
-            canSplit={activeTab?.kind === 'shell'}
-          />
-          <div className="terminal-stack">
-            <PaneBoundary label="Home" active={activeId === 'home'}>
-              <HomePage
-                active={activeId === 'home'}
-                presets={presets}
-                name={configName}
-                theme={themeName ?? 'theme'}
-                error={presetsError}
-                hooksPrompted={hooksPrompted}
-                onOpenPreset={addSession}
-              />
-            </PaneBoundary>
-            <PaneBoundary label="Workspaces" active={activeId === 'workflows'}>
-              <WorkflowManager
-                active={activeId === 'workflows'}
-                onLaunch={openWorktree}
-                onSelectSession={setActiveId}
-                onCloseSession={closeSession}
-                onOpenDiff={openDiff}
-                onReviewAll={openReview}
-                onCloseWorktree={closeWorktree}
-                sessionStatuses={sessionDirStatuses}
-                sessionTitles={sessionDirTitles}
-                agentSessions={workflowAgentSessions}
-                openSessions={openSessions}
-                workspaceOrder={workspaceOrder}
-                onWorkspaceOrderChange={setWorkspaceOrder}
-              />
-            </PaneBoundary>
-            {mountedTabs.map((tab) => {
-              const active = activeId === tab.id
-              if (tab.kind === 'commit')
-                return (
-                  <PaneBoundary key={tab.id} label="Commit" active={active}>
-                    <CommitView
-                      active={active}
-                      cwd={tab.cwd}
-                      hash={tab.hash}
-                      onOpenCommit={openCommit}
-                    />
-                  </PaneBoundary>
-                )
-              if (tab.kind === 'diff')
-                return (
-                  <PaneBoundary key={`${tab.id}:${tab.cwd}`} label="Diff" active={active}>
-                    <WorkingDiffView
-                      active={active}
-                      cwd={tab.cwd}
-                      focus={tab.focus}
-                      focusKey={tab.focusKey}
-                      review={
-                        tab.review
-                          ? {
-                              index: tab.review.index,
-                              total: tab.review.targets.length,
-                              onPrevious: () => moveReview(tab.id, -1),
-                              onNext: () => moveReview(tab.id, 1)
-                            }
-                          : undefined
-                      }
-                      onOpenCommit={openCommit}
-                    />
-                  </PaneBoundary>
-                )
-              if (tab.kind === 'file')
-                return (
-                  <PaneBoundary key={tab.id} label="File" active={active}>
-                    <FileTab
-                      active={active}
-                      id={tab.id}
-                      root={tab.cwd}
-                      path={tab.path}
-                      onOpenCommit={openCommit}
-                    />
-                  </PaneBoundary>
-                )
-              if (tab.kind === 'browser')
-                return (
-                  <PaneBoundary key={tab.id} label="Browser" active={active}>
-                    <BrowserTab
-                      id={tab.id}
-                      initialUrl={tab.url}
-                      active={active}
-                      onTitle={(title) =>
-                        setBrowserTitles((prev) => ({ ...prev, [tab.id]: title }))
-                      }
-                    />
-                  </PaneBoundary>
-                )
-              return (
-                <PaneBoundary key={tab.id} label="Session" active={active}>
-                  <Session
-                    id={tab.id}
-                    bottomTerminalId={tab.bottomTerminalId}
-                    active={active}
-                    cwd={tab.cwd}
-                    panes={panes[tab.id] ?? []}
-                    startupCommand={tab.startupCommand ?? startupCommand ?? 'claude'}
-                    split={splits[tab.id]}
-                    overlay={overlays[tab.id]}
-                    turn={turns[tab.id]}
-                    keybinds={keybinds}
-                    savedBottomHeight={layout.bottomHeight}
-                    savedBottomCollapsed={layout.bottomCollapsed}
-                    savedPaneRatios={presets.find((p) => p.name === tab.presetName)?.paneRatios}
-                    onBottomLayout={handleBottomLayout}
-                    onPaneRatios={handlePaneRatios}
-                    onCloseSplit={closeSplit}
-                    onCloseOverlay={closeOverlay}
-                    onOpenCommit={openCommit}
-                    onClosePane={closePane}
-                    onCwd={handleSessionCwd}
-                    onStatus={handleSessionStatus}
-                    onTitle={handleSessionTitle}
-                    onInterrupt={handleSessionInterrupt}
-                  />
-                </PaneBoundary>
-              )
-            })}
-          </div>
-        </div>
-        {!gitPane.collapsed && (
-          <ResizeHandle
-            axis="x"
-            onStart={gitPane.onStart}
-            onResize={gitPane.onResize}
-            onEnd={gitPane.onEnd}
-          />
-        )}
-        <PaneBoundary
-          label="Git panel"
-          active={!gitPane.collapsed}
-          className="git-panel"
-          style={{ flexBasis: gitPane.size }}
-        >
-          <SidePanel
-            width={gitPane.size}
-            collapsed={gitPane.collapsed}
-            panelRef={gitPanelRef}
-            view={panelView}
-            unseen={unseenViews}
-            onViewChange={choosePanelView}
-            git={{
-              repos,
-              gradients,
-              onOpenCommit: openCommit,
-              onOpenCommitSplit: activeTab?.kind === 'shell' ? openCommitSplit : undefined,
-              onOpenDiff: openDiff,
-              onOpenDiffSplit: activeTab?.kind === 'shell' ? openDiffSplit : undefined
-            }}
-            files={{ cwd: filesCwd, onOpenFile: openFile }}
-            links={{
-              links: activeLinks,
-              turn: activeTurn,
-              onOpenLink: activeTab?.kind === 'shell' ? openCodeLink : undefined,
-              onOpenTurn: activeTab?.kind === 'shell' ? openTurn : undefined
-            }}
+    <CodeSearchContext.Provider value={codeSearch.run}>
+      <div className="app">
+        <PaneBoundary label="Action bar" className="pane-error-bar">
+          <ActionBar
+            cwd={actionCwd}
+            repoName={activeRepo?.name}
+            repoCount={actionRepos.length}
+            onSwitchRepo={switchRepo}
+            frozen={frozen !== null}
+            onFreeze={(on) => setFrozen(on ? { entries: repoEntries } : null)}
+            onOpenPullRequest={(url) => openBrowser(url)}
+            onOpenWorktree={openWorktree}
+            onCloseWorktree={closeWorktree}
+            onManageWorkflows={openWorkflows}
+            agentSessions={workflowAgentSessions}
+            keybinds={keybinds}
           />
         </PaneBoundary>
-        {gitPane.collapsed && (
-          <PanelRestore
-            className="panel-restore-git"
-            label={'\u{f0797}'}
-            title="Show git panel"
-            onClick={gitPane.restore}
-          />
-        )}
+        <div className="content">
+          <div className="terminal-area">
+            <TabBar
+              sessions={sessionItems}
+              activeId={activeId}
+              labels={labels}
+              statuses={tabStatuses}
+              onSelect={setActiveId}
+              onClose={closeSession}
+              onCloseGroup={closeSessions}
+              onAddGroup={addSession}
+              onReorder={reorderTab}
+              onReorderGroup={reorderTabGroup}
+              onAdd={addDefaultSession}
+              onOpenBrowser={openBlankBrowser}
+              onOpenWorkflows={openWorkflows}
+              onSplit={splitActiveBlank}
+              presets={visiblePresets}
+              onSplitWithPreset={splitActive}
+              onSplitWithBrowser={openBrowserSplit}
+              getSplitMenuPosition={getSplitMenuPosition}
+              onToggleCommand={toggleCommand}
+              onAddCommand={managePresetIndex >= 0 ? addCommand : undefined}
+              onRemoveCommand={removeCommand}
+              commands={commandItems}
+              running={running}
+              canSplit={activeTab?.kind === 'shell'}
+            />
+            <div className="terminal-stack">
+              <PaneBoundary label="Home" active={activeId === 'home'}>
+                <HomePage
+                  active={activeId === 'home'}
+                  presets={presets}
+                  name={configName}
+                  theme={themeName ?? 'theme'}
+                  error={presetsError}
+                  hooksPrompted={hooksPrompted}
+                  onOpenPreset={addSession}
+                />
+              </PaneBoundary>
+              <PaneBoundary label="Workspaces" active={activeId === 'workflows'}>
+                <WorkflowManager
+                  active={activeId === 'workflows'}
+                  onLaunch={openWorktree}
+                  onSelectSession={setActiveId}
+                  onCloseSession={closeSession}
+                  onOpenDiff={openDiff}
+                  onReviewAll={openReview}
+                  onCloseWorktree={closeWorktree}
+                  sessionStatuses={sessionDirStatuses}
+                  sessionTitles={sessionDirTitles}
+                  agentSessions={workflowAgentSessions}
+                  openSessions={openSessions}
+                  workspaceOrder={workspaceOrder}
+                  onWorkspaceOrderChange={setWorkspaceOrder}
+                />
+              </PaneBoundary>
+              {mountedTabs.map((tab) => {
+                const active = activeId === tab.id
+                if (tab.kind === 'commit')
+                  return (
+                    <PaneBoundary key={tab.id} label="Commit" active={active}>
+                      <CommitView
+                        active={active}
+                        cwd={tab.cwd}
+                        hash={tab.hash}
+                        onOpenCommit={openCommit}
+                      />
+                    </PaneBoundary>
+                  )
+                if (tab.kind === 'diff')
+                  return (
+                    <PaneBoundary key={`${tab.id}:${tab.cwd}`} label="Diff" active={active}>
+                      <WorkingDiffView
+                        active={active}
+                        cwd={tab.cwd}
+                        focus={tab.focus}
+                        focusKey={tab.focusKey}
+                        review={
+                          tab.review
+                            ? {
+                                index: tab.review.index,
+                                total: tab.review.targets.length,
+                                onPrevious: () => moveReview(tab.id, -1),
+                                onNext: () => moveReview(tab.id, 1)
+                              }
+                            : undefined
+                        }
+                        onOpenCommit={openCommit}
+                      />
+                    </PaneBoundary>
+                  )
+                if (tab.kind === 'file')
+                  return (
+                    <PaneBoundary key={tab.id} label="File" active={active}>
+                      <FileTab
+                        active={active}
+                        id={tab.id}
+                        root={tab.cwd}
+                        path={tab.path}
+                        line={tab.line}
+                        lineKey={tab.lineKey}
+                        onOpenCommit={openCommit}
+                      />
+                    </PaneBoundary>
+                  )
+                if (tab.kind === 'browser')
+                  return (
+                    <PaneBoundary key={tab.id} label="Browser" active={active}>
+                      <BrowserTab
+                        id={tab.id}
+                        initialUrl={tab.url}
+                        active={active}
+                        onTitle={(title) =>
+                          setBrowserTitles((prev) => ({ ...prev, [tab.id]: title }))
+                        }
+                      />
+                    </PaneBoundary>
+                  )
+                return (
+                  <PaneBoundary key={tab.id} label="Session" active={active}>
+                    <Session
+                      id={tab.id}
+                      bottomTerminalId={tab.bottomTerminalId}
+                      active={active}
+                      cwd={tab.cwd}
+                      panes={panes[tab.id] ?? []}
+                      startupCommand={tab.startupCommand ?? startupCommand ?? 'claude'}
+                      split={splits[tab.id]}
+                      overlay={overlays[tab.id]}
+                      turn={turns[tab.id]}
+                      keybinds={keybinds}
+                      savedBottomHeight={layout.bottomHeight}
+                      savedBottomCollapsed={layout.bottomCollapsed}
+                      savedPaneRatios={presets.find((p) => p.name === tab.presetName)?.paneRatios}
+                      onBottomLayout={handleBottomLayout}
+                      onPaneRatios={handlePaneRatios}
+                      onCloseSplit={closeSplit}
+                      onCloseOverlay={closeOverlay}
+                      onOpenCommit={openCommit}
+                      onClosePane={closePane}
+                      onCwd={handleSessionCwd}
+                      onStatus={handleSessionStatus}
+                      onTitle={handleSessionTitle}
+                      onInterrupt={handleSessionInterrupt}
+                    />
+                  </PaneBoundary>
+                )
+              })}
+            </div>
+          </div>
+          {!gitPane.collapsed && (
+            <ResizeHandle
+              axis="x"
+              onStart={gitPane.onStart}
+              onResize={gitPane.onResize}
+              onEnd={gitPane.onEnd}
+            />
+          )}
+          <PaneBoundary
+            label="Git panel"
+            active={!gitPane.collapsed}
+            className="git-panel"
+            style={{ flexBasis: gitPane.size }}
+          >
+            <SidePanel
+              width={gitPane.size}
+              collapsed={gitPane.collapsed}
+              panelRef={gitPanelRef}
+              view={panelView}
+              unseen={unseenViews}
+              onViewChange={choosePanelView}
+              git={{
+                repos,
+                gradients,
+                onOpenCommit: openCommit,
+                onOpenCommitSplit: activeTab?.kind === 'shell' ? openCommitSplit : undefined,
+                onOpenDiff: openDiff,
+                onOpenDiffSplit: activeTab?.kind === 'shell' ? openDiffSplit : undefined
+              }}
+              files={{ cwd: filesCwd, onOpenFile: openFile }}
+              search={{
+                search: codeSearch.search,
+                onOpen: openFile,
+                onClear: codeSearch.clear
+              }}
+              links={{
+                links: activeLinks,
+                turn: activeTurn,
+                onOpenLink: activeTab?.kind === 'shell' ? openCodeLink : undefined,
+                onOpenTurn: activeTab?.kind === 'shell' ? openTurn : undefined
+              }}
+            />
+          </PaneBoundary>
+          {gitPane.collapsed && (
+            <PanelRestore
+              className="panel-restore-git"
+              label={'\u{f0797}'}
+              title="Show git panel"
+              onClick={gitPane.restore}
+            />
+          )}
+        </div>
+        {showTour && <Tour onClose={closeTour} />}
+        {notice && <FailureDialog failure={notice} onDismiss={() => setNotice(null)} />}
       </div>
-      {showTour && <Tour onClose={closeTour} />}
-      {notice && <FailureDialog failure={notice} onDismiss={() => setNotice(null)} />}
-    </div>
+    </CodeSearchContext.Provider>
   )
 }
 

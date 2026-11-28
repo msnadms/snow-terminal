@@ -38,7 +38,15 @@ export type Tab =
       focusKey: number
       review?: { targets: WorkflowReviewTarget[]; index: number }
     }
-  | { kind: 'file'; id: number; cwd: string; path: string; treeCwd?: string }
+  | {
+      kind: 'file'
+      id: number
+      cwd: string
+      path: string
+      treeCwd?: string
+      line?: number
+      lineKey?: number
+    }
   | { kind: 'browser'; id: number; url: string }
 
 export type RepoEntry = { cwd: string; presetCwd?: string; presetName?: string }
@@ -344,10 +352,11 @@ export type TabCodeLinks = Omit<CodeLinks, 'at'> & {
   opened: string[]
 }
 export type CodeLinkTarget = CodeLink & { root: string; key: number }
+export type FileLocation = { root: string; path: string; line?: number }
 export type AgentTurn = NonNullable<AgentSession['turn']>
 export type TabTurn = AgentTurn & { sessionId: string; live: boolean }
 export type Overlay = CodeLinkTarget | { kind: 'turn'; key: number }
-export const panelViews = ['git', 'files', 'links'] as const
+export const panelViews = ['git', 'files', 'links', 'search'] as const
 export type PanelView = (typeof panelViews)[number]
 export type PanelSignals = Partial<Record<PanelView, string>>
 export type PanelChoice = { view: PanelView; seen: PanelSignals }

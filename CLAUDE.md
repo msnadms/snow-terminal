@@ -657,10 +657,11 @@ shared, so a walk slower than the TTL is never started twice. A `files:changed` 
 index whose root contains, or lies inside, the changed folder. Matching folds case per code point (`foldCase`, mirrored in `appModel.ts`) so
 `matchParts` can map a highlight back onto a name whose lowercase form changes length. Hits are capped at `maxSearchHits` with `total` counting all. A matched
 folder with no matching descendants reveals itself in the ordinary tree on click. Clicking
-opens a `{ kind: 'file' }` tab (deduped on root + path; reopening an existing one moves its `treeCwd` and panel to Files too) rendering `CodeLinkView` with `wholeFile`, which
+opens a `{ kind: 'file' }` tab (deduped on root + path; reopening an existing one moves its `treeCwd` and panel too) rendering `CodeLinkView` with `wholeFile`, which
 skips both diffs and always shows the whole file (working tree, then `HEAD`), even when it has changes. A file tab carries `treeCwd` — the
-directory the tree showed — and opens with the panel on Files, so clicking a file neither re-roots the
-tree at the repo nor flips the panel back to Git.
+directory the tree showed — and opens with the panel on whatever view the opening tab was showing
+(`openFile` reads `panelView`), so clicking a file in the tree neither re-roots the tree at the repo nor
+flips the panel back to Git, and a jump from Search results stays on Search.
 
 Clicking a link sets the tab's **overlay** (`overlays` in `App`, distinct from `splits`). `Session`
 renders it in the rightmost slot, reusing the `'diff'` sizing key; the existing split stays mounted
@@ -679,6 +680,55 @@ until the user asks for all of it, since it re-renders on every `git:changed` be
 restricts it to the one file and `focusLine` becomes react-diff-view
 `selectedChanges` (`selectedKeysFor` in `codeLinks.ts`), scrolled into view **once per mount** so a
 `git:changed` reload never yanks the user back.
+
+#### Go to definition / find references
+
+The whole-file view (`SourceFile` in `CodeLinkView`) and every diff (`DiffBody`, through
+react-diff-view's `codeEvents`) offer **text-search** navigation, deliberately not a language server:
+it is for quick lookups while reviewing, and VS Code is one click away for anything precise.
+Ctrl/Cmd+click a word goes to its definition; right-click offers both actions. Both views share
+`useWordSearch` (menu, Ctrl cursor, click handling); the word comes from `caretPositionFromPoint`
+against the cell's plain text (`wordRangeAtPoint`), not from the syntax-highlight spans, since refractor
+leaves most identifiers as bare text, and counts only when the pointer is inside the word's own client
+rects (a diff cell spans the row, and the caret snaps to the last word past the end of the line).
+While Ctrl/Cmd is held, the hovered word gets the pointer cursor and a dotted underline; a
+capture-phase `keydown`/`keyup` re-tests the last pointer position, so pressing the key without
+moving works. The underline goes through the CSS Custom Highlight API (`snow-word-hover`, styled
+in `codelinks.css`), so hovering never touches the DOM `useFind` observes; one module-level owner
+keeps a pane leaving or unmounting from clearing another pane's underline. A diff line reports its new-side number, or the old side's for a
+deleted line or the left column of a split view.
+
+The search callback reaches both through `CodeSearchContext`, provided by `App` around everything,
+so no surface that renders a diff (commit and diff tabs, splits, overlays, turn diffs) threads a prop
+for it.
+
+`code:search(cwd, word)` (`src/main/codeSearch.ts`) resolves the repo root (`worktreeRoot`) and returns
+it with the hits, since a diff's `cwd` need not be the top level. It is one
+`git grep -z -n -I -w -F --untracked` from that root, so gitignored files are skipped and the working tree is what is searched. It refuses
+anything that is not an identifier, stops at `maxHits` (reporting `truncated`) or after
+`searchTimeoutMs`, and clips long lines around the match. Exit 1 is "no matches", not a failure.
+`grep.column` is forced off so a user's config cannot change the record shape. git's `-w` knows only
+ASCII word characters, so each hit is re-checked with the renderer's own boundary (`boundedIndex`:
+letters, digits, `_`, `$`) and dropped when the word never stands alone. Each sender has at most one
+grep in flight: a new `code:search` aborts the previous one. A word must contain a letter or `_`, so
+a lone `$` is never searched. The modifier is Cmd on macOS (where Ctrl+click is a context menu) and
+Ctrl elsewhere; the line sent with a request is set only when the view's new side is the working
+tree, so "clicked the definition itself" never compares against a commit's line numbers.
+
+The renderer classifies every hit by its line text (`groupHits` in `codeNav.ts`): per-language
+declaration patterns make a `definition`, `implements`/`extends`/`impl … for`/`: Base` make an
+`implementation`, and everything else, including import and comment lines, is a `reference`. Hits
+sort current file first, then by shared leading folders. Go to definition jumps straight there when
+exactly one definition other than the clicked line exists (`definitionTarget`); clicking the
+definition itself shows references instead.
+
+Results live in the side panel's **Search** view (`CodeSearchResults`), not in the file view, so they
+survive jumping between file tabs. A view only emits a `CodeSearchRequest`; `useCodeSearch` in `App` owns the one app-wide result (the newest request wins), runs the IPC, and
+either jumps or calls `showSearch`, which switches the active tab's panel to Search and restores a
+collapsed panel. References show immediately as "Searching…"; a definition request shows nothing until
+it knows it will not jump. Every jump goes through `App`'s `openFile` with a `line`, which a file tab
+carries as `line`/`lineKey` (`lineKey` changes on every open, so jumping to the same line scrolls
+again). Results group by kind, then by file.
 
 #### Turn diffs
 

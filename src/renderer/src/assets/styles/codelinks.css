@@ -345,3 +345,126 @@
   padding-bottom: 2px;
   color: var(--git-muted, #78859c);
 }
+
+.code-search-armed :is(.code-link-text, .diff-code) {
+  cursor: pointer;
+}
+
+.code-search {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding-bottom: 6px;
+}
+
+.code-search::-webkit-scrollbar {
+  display: none;
+}
+
+.code-search-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  color: var(--git-strong-text, #eef2fb);
+  background: var(--git-panel-bg, #11111b);
+  border-bottom: 1px solid var(--git-border, #28334c);
+}
+
+.code-search-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-search-title code {
+  font-family: 'Hack Nerd Font Mono', monospace;
+}
+
+.code-search-count {
+  margin-left: 8px;
+  color: var(--git-muted, #78859c);
+}
+
+.code-search-note {
+  padding: 6px 12px;
+  color: var(--git-muted, #78859c);
+}
+
+.code-search-group-title {
+  padding: 8px 12px 2px;
+  color: var(--git-muted, #78859c);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.code-search-file-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 12px 1px;
+  color: var(--git-strong-text, #eef2fb);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.code-search-file-dir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--git-muted, #78859c);
+  font-size: 0.9em;
+}
+
+.code-search-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 2px 12px 2px 20px;
+  color: var(--git-text, #c5d0e2);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.code-search-row:hover {
+  background: var(--git-diff-hover, #232a3d);
+}
+
+.code-search-line {
+  flex: 0 0 3em;
+  text-align: right;
+  color: var(--git-hash, #a0bce2);
+  font-family: 'Hack Nerd Font Mono', monospace;
+  font-size: 11px;
+}
+
+.code-search-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  font-family: 'Hack Nerd Font Mono', monospace;
+  font-size: 11px;
+}
+
+.code-search-text mark {
+  color: var(--git-strong-text, #eef2fb);
+  background: var(--git-diff-selection, #45475a);
+}
+
+::highlight(snow-word-hover) {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--git-muted, #78859c);
+  text-underline-offset: 2px;
+}

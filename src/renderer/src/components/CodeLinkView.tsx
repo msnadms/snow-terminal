@@ -4,6 +4,7 @@ import type { HunkData, TokenNode } from 'react-diff-view'
 import DiffBody from './DiffBody'
 import DiffScroll from './DiffScroll'
 import OpenInEditor from './OpenInEditor'
+import { useWordSearch } from './useWordSearch'
 import type { CodeLinkTarget } from '@renderer/appModel'
 import {
   fileIndexFor,
@@ -24,7 +25,7 @@ type GitDiff =
 
 type Loaded =
   | { kind: 'diff'; diff: GitDiff; label: string }
-  | { kind: 'file'; source: string; label: string }
+  | { kind: 'file'; source: string; label: string; worktree: boolean }
   | { kind: 'missing'; reason: 'large' | 'untracked' | 'unreadable' }
 
 interface CodeLinkViewProps {
@@ -65,7 +66,8 @@ async function loadTarget(root: string, file: string, range?: LineRange): Promis
     return {
       kind: 'file',
       source: current.source,
-      label: unchanged ? 'No changes in this file' : 'Working tree'
+      label: unchanged ? 'No changes in this file' : 'Working tree',
+      worktree: true
     }
 
   if (working && inWorking === 'outside')
@@ -78,7 +80,8 @@ async function loadTarget(root: string, file: string, range?: LineRange): Promis
     return {
       kind: 'file',
       source: blame.source,
-      label: unchanged ? 'No changes in this file' : 'HEAD'
+      label: unchanged ? 'No changes in this file' : 'HEAD',
+      worktree: false
     }
   const blamed =
     (!!current && Object.keys(current.lines).length > 0) ||
@@ -90,9 +93,10 @@ async function loadTarget(root: string, file: string, range?: LineRange): Promis
 async function loadSource(root: string, file: string): Promise<Loaded> {
   const current = await window.api.git.blame(root, '', file).catch(() => null)
   if (current?.source != null)
-    return { kind: 'file', source: current.source, label: 'Working tree' }
+    return { kind: 'file', source: current.source, label: 'Working tree', worktree: true }
   const blame = await window.api.git.blame(root, 'HEAD', file).catch(() => null)
-  if (blame?.source != null) return { kind: 'file', source: blame.source, label: 'HEAD' }
+  if (blame?.source != null)
+    return { kind: 'file', source: blame.source, label: 'HEAD', worktree: false }
   const blamed =
     (!!current && Object.keys(current.lines).length > 0) ||
     (!!blame && Object.keys(blame.lines).length > 0)
@@ -115,17 +119,33 @@ function tokenText(nodes: TokenNode[]): string {
 
 const noHunks: HunkData[] = []
 
+function lineCell(
+  event: React.MouseEvent,
+  worktree: boolean
+): { cell: Element | null; line: number | undefined } {
+  const lineEl = (event.target as Element).closest<HTMLElement>('.code-link-line')
+  return {
+    cell: lineEl?.querySelector('.code-link-text') ?? null,
+    line: worktree ? Number(lineEl?.dataset.line) : undefined
+  }
+}
+
 function SourceFile({
+  root,
   file,
   source,
+  worktree,
   range
 }: {
+  root: string
   file: string
   source: string
+  worktree: boolean
   range?: LineRange
 }): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const [whole, setWhole] = useState(false)
+  const wordSearch = useWordSearch('.code-link-text')
   const lines = useMemo(() => source.replace(/\n$/, '').split('\n'), [source])
   const payload = useMemo(
     () => ({ hunks: noHunks, oldSource: source, language: languageFor(file) }),
@@ -147,7 +167,21 @@ function SourceFile({
   }, [range])
 
   return (
-    <div className="code-link-source" ref={hostRef}>
+    <div
+      className="code-link-source"
+      ref={hostRef}
+      onMouseMove={wordSearch.onMouseMove}
+      onMouseLeave={wordSearch.onMouseLeave}
+      onClick={(event) => {
+        const { cell, line } = lineCell(event, worktree)
+        wordSearch.onClick(event, cell, { root, file, line })
+      }}
+      onContextMenu={(event) => {
+        const { cell, line } = lineCell(event, worktree)
+        wordSearch.onContextMenu(event, cell, { root, file, line })
+      }}
+    >
+      {wordSearch.menu}
       {partial && (
         <button type="button" className="code-link-more" onClick={() => setWhole(true)}>
           Lines {shown.start}–{shown.end} of {lines.length} · Show all
@@ -158,7 +192,11 @@ function SourceFile({
         const selected = !!range && n >= range.start && n <= range.end
         const line = lineTokens?.[n - 1]
         return (
-          <div key={n} className={`code-link-line${selected ? ' code-link-line-selected' : ''}`}>
+          <div
+            key={n}
+            data-line={n}
+            className={`code-link-line${selected ? ' code-link-line-selected' : ''}`}
+          >
             <span className="code-link-number">{n}</span>
             <span className="code-link-text">
               {line && tokenText(line) === text ? line.map(renderToken) : text}
@@ -240,7 +278,15 @@ function CodeLinkView({
         </div>
       )
     if (loaded.kind === 'file')
-      return <SourceFile file={file} source={loaded.source} range={range} />
+      return (
+        <SourceFile
+          root={root}
+          file={file}
+          source={loaded.source}
+          worktree={loaded.worktree}
+          range={range}
+        />
+      )
     return (
       <DiffBody
         cwd={root}
