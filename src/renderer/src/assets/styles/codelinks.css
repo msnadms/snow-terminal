@@ -88,6 +88,20 @@
   color: var(--git-muted, #78859c);
 }
 
+.code-link-unopened {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--git-strong-text, #eef2fb) 75%, var(--git-muted, #78859c));
+}
+
+.code-link-opened {
+  visibility: hidden;
+}
+
 .code-link-dir {
   min-width: 0;
   overflow: hidden;

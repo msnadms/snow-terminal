@@ -37,6 +37,8 @@ import {
   unseenPanelViews,
   choosePanel,
   moveTab,
+  markCodeLinkOpened,
+  codeLinkKey,
   moveTabGroup,
   openSessionsOf,
   presetIndexFor,
@@ -550,6 +552,7 @@ function App(): React.JSX.Element {
     const tab = tabsRef.current.find((t) => t.id === activeIdRef.current)
     if (!tab || tab.kind !== 'shell') return
     setOverlays((prev) => ({ ...prev, [tab.id]: { ...target, key: Date.now() } }))
+    setCodeLinks((prev) => markCodeLinkOpened(prev, tab.id, codeLinkKey(target.root, target)))
   }, [])
 
   const openTurn = useCallback((): void => {
@@ -897,7 +900,6 @@ function App(): React.JSX.Element {
                       root={tab.cwd}
                       path={tab.path}
                       onOpenCommit={openCommit}
-                      onClose={closeSession}
                     />
                   </PaneBoundary>
                 )

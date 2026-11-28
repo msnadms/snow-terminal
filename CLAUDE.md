@@ -581,7 +581,9 @@ The renderer **holds its own copy**: `mergeCodeLinks` (`appModel.ts`) maps each 
 `terminalId` to the owning tab and replaces that tab's set only when the links' `{ root, items }`
 signature changes **and** its `at` is not older — `at`, not `updated`, because a busy agent carrying
 an old set forward rewrites `updated` on every event and would otherwise overwrite a sibling pane's
-fresh links. A link set survives record expiry, `SessionEnd` and later linkless turns, and a status
+fresh links. Each tab's set also carries `opened` (`codeLinkKey`s marked by `openCodeLink`, kept
+across a replaced set for links it still cites); an unopened link shows a dot. The list shows only the
+file name unless `ambiguousNames` finds another cited path with the same basename. A link set survives record expiry, `SessionEnd` and later linkless turns, and a status
 rewrite never re-flags it as new. `App` re-merges when `tabs` or `panes` change as well, so a record
 landing before its pane commits is picked up.
 
@@ -600,7 +602,9 @@ other views mount only while showing. `GitPanel.tsx` now exports only the Git vi
 
 The **Files** view (`FileTree`, also `keepMounted`) is a lazy tree of the active tab's directory.
 `files:list` (`src/main/files.ts`) reads one directory per expand — `.git` hidden, directories first,
-gitignored entries flagged by one `check-ignore --stdin` and dimmed. The same listing carries that
+gitignored entries flagged by one `check-ignore --stdin` and dimmed. File rows draw a Nerd Font
+language glyph from `fileIcon` (`src/renderer/src/fileIcons.ts`: whole name, then prefix, then
+extension, else the generic file glyph). The same listing carries that
 directory's own `repo` (`rev-parse --show-toplevel --show-prefix`), so a clicked file maps to
 `{ root, prefix + name }` with no repo scan: a submodule, a nested repo or one several levels below a
 non-repo parent resolves correctly, and git's own prefix survives symlinks and case. A directory in no
@@ -653,8 +657,8 @@ shared, so a walk slower than the TTL is never started twice. A `files:changed` 
 index whose root contains, or lies inside, the changed folder. Matching folds case per code point (`foldCase`, mirrored in `appModel.ts`) so
 `matchParts` can map a highlight back onto a name whose lowercase form changes length. Hits are capped at `maxSearchHits` with `total` counting all. A matched
 folder with no matching descendants reveals itself in the ordinary tree on click. Clicking
-opens a `{ kind: 'file' }` tab (deduped on root + path; reopening an existing one moves its `treeCwd` and panel to Files too) rendering `CodeLinkView` without a line, so it
-shows the file's diff when it has one and the whole file otherwise. A file tab carries `treeCwd` — the
+opens a `{ kind: 'file' }` tab (deduped on root + path; reopening an existing one moves its `treeCwd` and panel to Files too) rendering `CodeLinkView` with `wholeFile`, which
+skips both diffs and always shows the whole file (working tree, then `HEAD`), even when it has changes. A file tab carries `treeCwd` — the
 directory the tree showed — and opens with the panel on Files, so clicking a file neither re-roots the
 tree at the repo nor flips the panel back to Git.
 

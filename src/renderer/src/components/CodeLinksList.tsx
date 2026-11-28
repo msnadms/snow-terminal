@@ -1,4 +1,10 @@
-import type { TabTurn, CodeLinkTarget, TabCodeLinks } from '@renderer/appModel'
+import {
+  ambiguousNames,
+  codeLinkKey,
+  type TabTurn,
+  type CodeLinkTarget,
+  type TabCodeLinks
+} from '@renderer/appModel'
 
 export interface CodeLinksListProps {
   links?: TabCodeLinks
@@ -23,6 +29,8 @@ function CodeLinksList({
   if (!turn && (!links || links.items.length === 0))
     return <div className="git-empty">No code links from the agent yet</div>
 
+  const ambiguous = ambiguousNames(links?.items.map((link) => link.path) ?? [])
+
   return (
     <div className="code-links">
       {turn && (
@@ -43,15 +51,21 @@ function CodeLinksList({
       {links?.items.map((link) => {
         const { dir, name } = split(link.path)
         const lines = link.line ? `:${link.line}${link.endLine ? `-${link.endLine}` : ''}` : ''
+        const key = codeLinkKey(links.root, link)
+        const unopened = !links.opened.includes(key)
         return (
           <button
-            key={`${link.path}:${link.line ?? ''}-${link.endLine ?? ''}`}
+            key={key}
             className="code-link-row"
             disabled={!onOpenLink}
             title={`${link.path}${lines}`}
             onClick={() => onOpenLink?.({ root: links.root, ...link })}
           >
-            <span className="code-link-dir">{dir}</span>
+            <span
+              className={`code-link-unopened${unopened ? '' : ' code-link-opened'}`}
+              aria-label={unopened ? 'Not opened yet' : undefined}
+            />
+            {ambiguous.has(name) && <span className="code-link-dir">{dir}</span>}
             <span className="code-link-name">{name}</span>
             {lines && <span className="code-link-lines">{lines}</span>}
           </button>

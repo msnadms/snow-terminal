@@ -4,6 +4,9 @@ import {
   commandPresetsOf,
   inheritedPreset,
   mergeCodeLinks,
+  markCodeLinkOpened,
+  codeLinkKey,
+  ambiguousNames,
   mergeTurns,
   changedDirs,
   childPath,
@@ -175,6 +178,27 @@ describe('code links', () => {
     const replaced = mergeCodeLinks(first, [session(21, 9, 'c.ts')], tabs, panes)
     expect(replaced[2]).toMatchObject({ updated: 9, items: [{ path: 'c.ts', line: 1 }] })
     expect(mergeCodeLinks(replaced, [session(22, 6, 'b.ts')], tabs, panes)).toBe(replaced)
+  })
+
+  it('tracks opened links and keeps them across a replaced set', () => {
+    const first = mergeCodeLinks({}, [session(11, 5, 'a.ts')], tabs, panes)
+    expect(first[1].opened).toEqual([])
+    const key = codeLinkKey('/repo', { path: 'a.ts', line: 1 })
+    const opened = markCodeLinkOpened(first, 1, key)
+    expect(opened[1].opened).toEqual([key])
+    expect(markCodeLinkOpened(opened, 1, key)).toBe(opened)
+    const both = {
+      ...session(11, 9, 'a.ts'),
+      links: { root: '/repo', at: 9, items: [{ path: 'a.ts', line: 1 }, { path: 'b.ts' }] }
+    }
+    expect(mergeCodeLinks(opened, [both], tabs, panes)[1].opened).toEqual([key])
+    expect(mergeCodeLinks(opened, [session(11, 9, 'c.ts')], tabs, panes)[1].opened).toEqual([])
+  })
+
+  it('names only basenames shared by distinct paths as ambiguous', () => {
+    expect(ambiguousNames(['src/a.ts', 'src/a.ts', 'lib/b.ts', 'src/b.ts', 'c.ts'])).toEqual(
+      new Set(['b.ts'])
+    )
   })
 
   it('orders by when the links were extracted, not by the latest status write', () => {

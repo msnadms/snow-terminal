@@ -31,7 +31,8 @@ interface CodeLinkViewProps {
   active: boolean
   target: CodeLinkTarget
   onOpenCommit?: (cwd: string, hash: string) => void
-  onClose: () => void
+  onClose?: () => void
+  wholeFile?: boolean
 }
 
 type Inclusion = 'none' | 'listed' | 'outside' | 'shown'
@@ -84,6 +85,18 @@ async function loadTarget(root: string, file: string, range?: LineRange): Promis
     (!!blame && Object.keys(blame.lines).length > 0)
   if (blamed) return { kind: 'missing', reason: 'large' }
   return { kind: 'missing', reason: unchanged ? 'untracked' : 'unreadable' }
+}
+
+async function loadSource(root: string, file: string): Promise<Loaded> {
+  const current = await window.api.git.blame(root, '', file).catch(() => null)
+  if (current?.source != null)
+    return { kind: 'file', source: current.source, label: 'Working tree' }
+  const blame = await window.api.git.blame(root, 'HEAD', file).catch(() => null)
+  if (blame?.source != null) return { kind: 'file', source: blame.source, label: 'HEAD' }
+  const blamed =
+    (!!current && Object.keys(current.lines).length > 0) ||
+    (!!blame && Object.keys(blame.lines).length > 0)
+  return { kind: 'missing', reason: blamed ? 'large' : 'unreadable' }
 }
 
 function renderToken(node: TokenNode, i: number): React.ReactNode {
@@ -161,7 +174,8 @@ function CodeLinkView({
   active,
   target,
   onOpenCommit,
-  onClose
+  onClose,
+  wholeFile = false
 }: CodeLinkViewProps): React.JSX.Element {
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const editors = useEditors()
@@ -202,7 +216,8 @@ function CodeLinkView({
     loadedFor.current = { changes, root, file, range }
     const isCurrent = latestRun()
     let applied = false
-    loadTarget(root, file, range).then((result) => {
+    const load = wholeFile ? loadSource(root, file) : loadTarget(root, file, range)
+    load.then((result) => {
       if (!isCurrent()) return
       applied = true
       setLoaded(result)
@@ -210,7 +225,7 @@ function CodeLinkView({
     return () => {
       if (!applied) loadedFor.current = null
     }
-  }, [active, changes, root, file, range, latestRun])
+  }, [active, changes, root, file, range, wholeFile, latestRun])
 
   const body = (): React.JSX.Element => {
     if (!loaded) return <div className="commit-empty">Loading…</div>

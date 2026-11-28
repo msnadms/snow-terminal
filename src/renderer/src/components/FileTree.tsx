@@ -11,6 +11,7 @@ import {
   type SearchNode
 } from '@renderer/appModel'
 import { basename } from '@renderer/format'
+import { fileIcon } from '@renderer/fileIcons'
 
 type DirEntry = { name: string; dir: boolean; ignored: boolean }
 type Listing =
@@ -25,6 +26,15 @@ export interface FileTreeProps {
 
 const indentPx = 12
 const searchDebounceMs = 150
+
+function FileGlyph({ name }: { name: string }): React.JSX.Element {
+  const { glyph, color } = fileIcon(name)
+  return (
+    <span className="file-tree-icon" style={color ? { color } : undefined}>
+      {glyph}
+    </span>
+  )
+}
 
 function Highlighted({ name, query }: { name: string; query: string }): React.JSX.Element {
   return (
@@ -225,7 +235,7 @@ function FileTreeRoot({
           onClick={() => target && onOpenFile?.(target)}
         >
           <span className="file-tree-chevron" />
-          <span className="file-tree-icon">{'\u{f15b}'}</span>
+          <FileGlyph name={entry.name} />
           <span className="file-tree-name">{entry.name}</span>
         </button>
       )
@@ -283,7 +293,7 @@ function FileTreeRoot({
           onClick={() => target && onOpenFile?.(target)}
         >
           <span className="file-tree-chevron" />
-          <span className="file-tree-icon">{'\u{f15b}'}</span>
+          <FileGlyph name={node.name} />
           {name}
         </button>
       )

@@ -338,7 +338,11 @@ export function moveTabGroup<T>(ordered: T[], from: number, count: number, to: n
 
 export type CodeLinks = NonNullable<AgentSession['links']>
 export type CodeLink = CodeLinks['items'][number]
-export type TabCodeLinks = Omit<CodeLinks, 'at'> & { updated: number; signature: string }
+export type TabCodeLinks = Omit<CodeLinks, 'at'> & {
+  updated: number
+  signature: string
+  opened: string[]
+}
 export type CodeLinkTarget = CodeLink & { root: string; key: number }
 export type AgentTurn = NonNullable<AgentSession['turn']>
 export type TabTurn = AgentTurn & { sessionId: string; live: boolean }
@@ -406,9 +410,34 @@ export function mergeCodeLinks(
     const updated = session.links.at
     const current = next[tabId]
     if (current && (current.signature === signature || current.updated > updated)) continue
-    next = { ...next, [tabId]: { root, items, updated, signature } }
+    const keys = new Set(items.map((item) => codeLinkKey(root, item)))
+    const opened = (current?.opened ?? []).filter((key) => keys.has(key))
+    next = { ...next, [tabId]: { root, items, updated, signature, opened } }
   }
   return next
+}
+
+export function codeLinkKey(root: string, link: CodeLink): string {
+  return `${root}\n${link.path}:${link.line ?? ''}-${link.endLine ?? ''}`
+}
+
+export function markCodeLinkOpened(
+  previous: Record<number, TabCodeLinks>,
+  tabId: number,
+  key: string
+): Record<number, TabCodeLinks> {
+  const current = previous[tabId]
+  if (!current || current.opened.includes(key)) return previous
+  return { ...previous, [tabId]: { ...current, opened: [...current.opened, key] } }
+}
+
+export function ambiguousNames(paths: string[]): Set<string> {
+  const byName = new Map<string, Set<string>>()
+  for (const path of paths) {
+    const name = path.slice(path.lastIndexOf('/') + 1)
+    byName.set(name, (byName.get(name) ?? new Set()).add(path))
+  }
+  return new Set([...byName].filter(([, all]) => all.size > 1).map(([name]) => name))
 }
 
 export function mergeTurns(
