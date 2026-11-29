@@ -653,6 +653,8 @@ function App(): React.JSX.Element {
     window.api.snowconfig.removeCommand(item.presetIndex, item.index)
   }, [])
 
+  const panelHidden = gitPane.collapsed || activeId === 'home'
+
   const showTour =
     !tourSeen && !tourDismissed && activeTab?.kind === 'shell' && repos != null && repos.length > 0
 
@@ -997,7 +999,7 @@ function App(): React.JSX.Element {
               })}
             </div>
           </div>
-          {!gitPane.collapsed && (
+          {!panelHidden && (
             <ResizeHandle
               axis="x"
               onStart={gitPane.onStart}
@@ -1007,13 +1009,13 @@ function App(): React.JSX.Element {
           )}
           <PaneBoundary
             label="Git panel"
-            active={!gitPane.collapsed}
+            active={!panelHidden}
             className="git-panel"
             style={{ flexBasis: gitPane.size }}
           >
             <SidePanel
               width={gitPane.size}
-              collapsed={gitPane.collapsed}
+              collapsed={panelHidden}
               panelRef={gitPanelRef}
               view={panelView}
               unseen={unseenViews}
@@ -1040,7 +1042,7 @@ function App(): React.JSX.Element {
               }}
             />
           </PaneBoundary>
-          {gitPane.collapsed && (
+          {gitPane.collapsed && activeId !== 'home' && (
             <PanelRestore
               className="panel-restore-git"
               label={'\u{f0797}'}
