@@ -720,7 +720,9 @@ declaration patterns make a `definition`, `implements`/`extends`/`impl … for`/
 `implementation`, and everything else, including import and comment lines, is a `reference`. Hits
 sort current file first, then by shared leading folders. Go to definition jumps straight there when
 exactly one definition other than the clicked line exists (`definitionTarget`); clicking the
-definition itself shows references instead.
+definition itself shows references instead. In a diff, Ctrl/Cmd+click
+finds references instead (`DiffBody` passes `'references'` as `useWordSearch`'s click mode), so the
+diff stays open and the Search view lists every hit, definitions first.
 
 Results live in the side panel's **Search** view (`CodeSearchResults`), not in the file view, so they
 survive jumping between file tabs. A view only emits a `CodeSearchRequest`; `useCodeSearch` in `App` owns the one app-wide result (the newest request wins), runs the IPC, and

@@ -85,7 +85,7 @@ function stop(event: React.SyntheticEvent): void {
   event.stopPropagation()
 }
 
-export function useWordSearch(cellSelector: string): WordSearch {
+export function useWordSearch(cellSelector: string, clickMode: NavMode = 'definition'): WordSearch {
   const onSearch = useContext(CodeSearchContext)
   const [menu, setMenu] = useState<{ request: WordRequest; x: number; y: number } | null>(null)
   const hovered = useRef<Range | null>(null)
@@ -154,9 +154,9 @@ export function useWordSearch(cellSelector: string): WordSearch {
       const word = wordIn(event, cell)?.word
       if (!word) return
       event.preventDefault()
-      run({ ...target, word }, 'definition')
+      run({ ...target, word }, clickMode)
     },
-    [onSearch, run]
+    [onSearch, run, clickMode]
   )
 
   const onContextMenu = useCallback(

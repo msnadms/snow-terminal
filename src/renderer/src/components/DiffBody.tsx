@@ -164,7 +164,7 @@ function DiffFile({
     )
   }
 
-  const wordSearch = useWordSearch('.diff-code')
+  const wordSearch = useWordSearch('.diff-code', 'references')
   const { enabled: searchable, onClick: onWordClick, onContextMenu: onWordMenu } = wordSearch
   const codeEvents = useMemo((): EventMap | undefined => {
     if (!searchable) return undefined
