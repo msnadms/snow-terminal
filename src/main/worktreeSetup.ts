@@ -1,9 +1,18 @@
+import { ipcMain } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import { collapseHome } from './config'
 import { errorText, gitFor, mainWorktreeRoot, strictlyInside } from './gitCore'
 import { log } from './log'
-import { worktreeSetupFor } from './snowconfig'
+import {
+  cleanSetupEdit,
+  readWorktreeSetup,
+  setWorktreeSetup,
+  worktreeSetupFor,
+  type WorktreeSetup,
+  type WorktreeSetupEdit,
+  type WorktreeSetupRead
+} from './snowconfig'
 import type { WorkflowResult } from './workflowTypes'
 
 export const maxSetupFiles = 5000
@@ -162,4 +171,35 @@ export async function withWorktreeSetup(result: WorkflowResult): Promise<Workflo
       errorText(error)
     )
   }
+}
+
+export interface WorktreeSetupState extends WorktreeSetupRead {
+  repo: string
+}
+
+export interface WorktreeSetupSaved {
+  setup: WorktreeSetup | null
+  rejected: string[]
+  error?: string
+}
+
+export function registerWorktreeSetupHandlers(): void {
+  ipcMain.handle(
+    'worktreeSetup:get',
+    async (_event, cwd: string): Promise<WorktreeSetupState | null> => {
+      const repo = await mainWorktreeRoot(String(cwd ?? ''))
+      return repo ? { repo, ...readWorktreeSetup(repo) } : null
+    }
+  )
+  ipcMain.handle(
+    'worktreeSetup:set',
+    async (_event, cwd: string, edit: WorktreeSetupEdit): Promise<WorktreeSetupSaved> => {
+      const repo = await mainWorktreeRoot(String(cwd ?? ''))
+      if (!repo) return { setup: null, rejected: [], error: 'Not a git repository' }
+      const { copy, run, rejected } = cleanSetupEdit(edit)
+      const result = setWorktreeSetup(repo, { copy, run })
+      if (result.error) return { setup: worktreeSetupFor(repo), rejected, error: result.error }
+      return { setup: worktreeSetupFor(repo), rejected }
+    }
+  )
 }

@@ -69,3 +69,61 @@
   color: var(--ui-accent, #a6dcf0);
   border-color: var(--ui-border-strong, #585b70);
 }
+
+.setup-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.setup-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.setup-dialog-label {
+  font-size: 11px;
+  color: var(--ui-text, #cdd6f4);
+}
+
+.setup-dialog-note {
+  font-size: 11px;
+  color: var(--ui-muted-text, #a6adc8);
+}
+
+.setup-dialog-repo {
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--ui-muted-text, #a6adc8);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-dialog-input {
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--ui-text, #cdd6f4);
+  background: var(--ui-surface, #1e1e2e);
+  border: 1px solid var(--ui-border, #313244);
+  border-radius: 4px;
+  outline: none;
+  user-select: text;
+}
+
+.setup-dialog-input:focus {
+  border-color: var(--ui-border-hover, #45475a);
+}
+
+.setup-dialog-input::placeholder {
+  color: var(--ui-placeholder, #5d6f8f);
+}
+
+.setup-dialog-copy {
+  height: 84px;
+  padding: 6px 8px;
+  resize: vertical;
+}

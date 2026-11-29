@@ -24,7 +24,9 @@ const redactedChannels = new Set([
   'snowconfig:addPreset',
   'snowconfig:setDefault',
   'snowconfig:removePreset',
-  'snowconfig:chooseDir'
+  'snowconfig:chooseDir',
+  'worktreeSetup:get',
+  'worktreeSetup:set'
 ])
 
 let stream: fs.WriteStream | null = null

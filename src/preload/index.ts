@@ -30,7 +30,8 @@ import type { SnowignoreResult } from '../main/snowignore'
 import type { DirListing, SearchResult } from '../main/files'
 import type { CodeSearchResult } from '../main/codeSearch'
 import type { Editor, EditorAvailability } from '../main/editors'
-import type { SnowconfigResult, Layout, Preset } from '../main/snowconfig'
+import type { SnowconfigResult, Layout, Preset, WorktreeSetupEdit } from '../main/snowconfig'
+import type { WorktreeSetupSaved, WorktreeSetupState } from '../main/worktreeSetup'
 
 function idDispatcher<P extends { id: number }>(
   channel: string
@@ -329,6 +330,13 @@ const snowconfig = {
   }
 }
 
+const worktreeSetup = {
+  get: (cwd: string): Promise<WorktreeSetupState | null> =>
+    ipcRenderer.invoke('worktreeSetup:get', cwd),
+  set: (cwd: string, edit: WorktreeSetupEdit): Promise<WorktreeSetupSaved> =>
+    ipcRenderer.invoke('worktreeSetup:set', cwd, edit)
+}
+
 const agents = {
   get: (): Promise<AgentsResult> => ipcRenderer.invoke('agents:get'),
   onChanged: (callback: (result: AgentsResult) => void): (() => void) => {
@@ -373,6 +381,7 @@ const api = {
   theme,
   snowignore,
   snowconfig,
+  worktreeSetup,
   agents,
   hooks,
   cli

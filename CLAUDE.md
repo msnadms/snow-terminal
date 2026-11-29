@@ -1240,6 +1240,19 @@ neither `copy` nor `run` touches a worktree with conflicts to resolve.
 which inherits only the top pane's command. `Session` latches it into state on mount and `App` clears
 it from the tab (`onSetupStarted`), so a remount (a `PaneBoundary` reload) does not run it again. Dependencies belong in `run` (`npm ci`), not `copy`.
 
+Besides hand-editing, the home page's preset right-click menu offers **Workspace setup…**
+(`WorktreeSetupDialog`). It runs `git:discover` on the preset's `cwd` and dedupes by `common`, so a
+preset in a parent folder offers each child repo. `worktreeSetup:get` / `worktreeSetup:set`
+(registered in `worktreeSetup.ts`, which already depends on both `gitCore.ts` and `snowconfig.ts`)
+canonicalize the cwd through `mainWorktreeRoot` themselves. `set` writes through `withSetupEntry`,
+which edits the **raw** `worktreeSetup` array: the matching entry is replaced in place, every other
+entry is kept verbatim, and an empty setup removes the entry. The replaced entry keeps its other
+hand-written keys, and a `worktreeSetup` that is not an array is a refusal, never an overwrite.
+Refused copy patterns are returned as `rejected` and shown, not silently dropped — on `get` too, for
+patterns already in the file. `get` reports a `.snowconfig` read error rather than "no setup", and
+the dialog enables Save only once the selected repo's setup has loaded. Both channels are in
+`redactedChannels`.
+
 **Launch** resolves per row: a usable worktree opens (or focuses) its tab, the branch checked out in the
 main worktree opens a tab on the repo root, and a park-mode workflow is **promoted first**. A launched
 tab inherits the preset whose `cwd` lives inside that repo (shortest match), carrying `startupCommand`

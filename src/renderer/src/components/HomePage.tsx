@@ -4,6 +4,7 @@ import ContextMenu from './ContextMenu'
 import HooksPrompt from './HooksPrompt'
 import SnowFall from './SnowFall'
 import ThemeSelect from './ThemeSelect'
+import WorktreeSetupDialog from './WorktreeSetupDialog'
 
 interface HomePageProps {
   active: boolean
@@ -42,6 +43,7 @@ function HomePage({
   const [hidden, setHidden] = useState(false)
   const [menu, setMenu] = useState<{ index: number; x: number; y: number } | null>(null)
   const [edit, setEdit] = useState<{ index: number; value: string } | null>(null)
+  const [setup, setSetup] = useState<Preset | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
   const editRef = useRef<HTMLInputElement>(null)
@@ -113,6 +115,11 @@ function HomePage({
     setMenu(null)
     setEdit({ index, value: presets[index]?.startupCommand ?? '' })
     requestAnimationFrame(() => editRef.current?.focus())
+  }
+
+  const openSetup = (index: number): void => {
+    setMenu(null)
+    setSetup(presets[index] ?? null)
   }
 
   const commitEdit = (e: React.FormEvent): void => {
@@ -256,6 +263,9 @@ function HomePage({
           <button className="context-menu-item" onClick={() => startEdit(menu.index)}>
             Edit startup command…
           </button>
+          <button className="context-menu-item" onClick={() => openSetup(menu.index)}>
+            Workspace setup…
+          </button>
           <div className="context-menu-label">Add split</div>
           {presets.map((preset, i) => (
             <div key={i} className="context-menu-row">
@@ -285,6 +295,13 @@ function HomePage({
             Remove “{presets[menu.index].name}”
           </button>
         </ContextMenu>
+      )}
+      {setup && (
+        <WorktreeSetupDialog
+          cwd={setup.cwd}
+          presetName={setup.name}
+          onDismiss={() => setSetup(null)}
+        />
       )}
     </div>
   )

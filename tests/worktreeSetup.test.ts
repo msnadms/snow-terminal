@@ -3,7 +3,13 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { setupPattern, validateWorktreeSetup } from '../src/main/snowconfig'
+import {
+  cleanSetupEdit,
+  refusedSetupPatterns,
+  setupPattern,
+  validateWorktreeSetup,
+  withSetupEntry
+} from '../src/main/snowconfig'
 import { copySetupFiles, setupPathspecs, untrackedPaths } from '../src/main/worktreeSetup'
 
 describe('setupPattern', () => {
@@ -43,6 +49,69 @@ describe('validateWorktreeSetup', () => {
   it('ignores a missing or malformed field', () => {
     expect(validateWorktreeSetup({}, 'worktreeSetup')).toEqual([])
     expect(validateWorktreeSetup({ worktreeSetup: {} }, 'worktreeSetup')).toEqual([])
+  })
+})
+
+describe('cleanSetupEdit', () => {
+  it('normalizes patterns, reports refused ones and trims the command', () => {
+    expect(
+      cleanSetupEdit({ copy: [' .env* ', '', '.env*', '../x', 'a\\b'], run: ' npm i ' })
+    ).toEqual({
+      copy: ['.env*', 'a/b'],
+      run: 'npm i',
+      rejected: ['../x']
+    })
+  })
+})
+
+describe('withSetupEntry', () => {
+  const repo = path.join(os.homedir(), 'code', 'app')
+
+  it('replaces the matching entry in place and keeps the others verbatim', () => {
+    const source = [
+      { repo: '~/code/lib', run: 'pnpm i', extra: 1 },
+      { repo: '~/code/app', run: 'npm ci' },
+      'junk'
+    ]
+    expect(withSetupEntry(source, repo, { copy: ['.env'], run: 'npm install' })).toEqual([
+      { repo: '~/code/lib', run: 'pnpm i', extra: 1 },
+      { repo: '~/code/app', copy: ['.env'], run: 'npm install' },
+      'junk'
+    ])
+  })
+
+  it('appends when nothing matches and removes when the setup is empty', () => {
+    expect(withSetupEntry(undefined, repo, { copy: [], run: 'make' })).toEqual([
+      { repo: '~/code/app', run: 'make' }
+    ])
+    expect(withSetupEntry([{ repo: '~/code/app', run: 'x' }], repo, { copy: [], run: '' })).toEqual(
+      []
+    )
+  })
+
+  it('keeps hand-written keys of the replaced entry', () => {
+    const source = [{ repo: '~/code/app', copy: ['.env', '/abs'], run: 'npm ci', note: 'x' }]
+    expect(withSetupEntry(source, repo, { copy: ['.env'], run: '' })).toEqual([
+      { repo: '~/code/app', copy: ['.env'], note: 'x' }
+    ])
+  })
+
+  it('refuses a field that is not a list', () => {
+    expect(withSetupEntry({ repo: '~/code/app' }, repo, { copy: [], run: '' })).toBeNull()
+    expect(withSetupEntry('npm ci', repo, { copy: [], run: 'make' })).toBeNull()
+  })
+})
+
+describe('refusedSetupPatterns', () => {
+  const repo = path.join(os.homedir(), 'code', 'app')
+
+  it('lists the matching entry patterns the validator drops', () => {
+    const source = [
+      { repo: '~/code/lib', copy: ['/x'] },
+      { repo: '~/code/app', copy: ['.env', '/abs/secret', '../up', '/abs/secret'] }
+    ]
+    expect(refusedSetupPatterns(source, repo)).toEqual(['/abs/secret', '../up'])
+    expect(refusedSetupPatterns({}, repo)).toEqual([])
   })
 })
 

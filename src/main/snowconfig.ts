@@ -407,6 +407,103 @@ export function worktreeSetupFor(repo: string): WorktreeSetup | null {
   return worktreeSetup?.find((entry) => samePath(expandHome(entry.repo), repo)) ?? null
 }
 
+export interface WorktreeSetupEdit {
+  copy: string[]
+  run: string
+}
+
+export function cleanSetupEdit(edit: WorktreeSetupEdit): {
+  copy: string[]
+  run: string
+  rejected: string[]
+} {
+  const copy: string[] = []
+  const rejected: string[] = []
+  for (const candidate of validateCommandList(edit?.copy)) {
+    const pattern = setupPattern(candidate)
+    if (!pattern) rejected.push(candidate)
+    else if (!copy.includes(pattern)) copy.push(pattern)
+  }
+  return { copy, run: typeof edit?.run === 'string' ? edit.run.trim() : '', rejected }
+}
+
+const notASetupList = '"worktreeSetup" in .snowconfig is not a list. Fix it by hand first.'
+
+function setupEntryFor(repo: string): (item: unknown) => item is Record<string, unknown> {
+  return (item: unknown): item is Record<string, unknown> => {
+    if (!item || typeof item !== 'object') return false
+    const value = (item as Record<string, unknown>).repo
+    return typeof value === 'string' && samePath(expandHome(value.trim()), repo)
+  }
+}
+
+export function refusedSetupPatterns(source: unknown, repo: string): string[] {
+  if (!Array.isArray(source)) return []
+  const entry = source.find(setupEntryFor(repo))
+  if (!entry) return []
+  const refused: string[] = []
+  for (const candidate of validateCommandList(entry.copy)) {
+    if (!setupPattern(candidate) && !refused.includes(candidate)) refused.push(candidate)
+  }
+  return refused
+}
+
+export function withSetupEntry(
+  source: unknown,
+  repo: string,
+  setup: { copy: string[]; run: string }
+): unknown[] | null {
+  if (source !== undefined && !Array.isArray(source)) return null
+  const entries: unknown[] = source ?? []
+  const matches = setupEntryFor(repo)
+  const at = entries.findIndex(matches)
+  const kept = entries.filter((item) => !matches(item))
+  if (!setup.copy.length && !setup.run) return kept
+  const previous = at === -1 ? null : (entries[at] as Record<string, unknown>)
+  const entry: Record<string, unknown> = previous ? { ...previous } : { repo: collapseHome(repo) }
+  delete entry.copy
+  delete entry.run
+  if (setup.copy.length) entry.copy = setup.copy
+  if (setup.run) entry.run = setup.run
+  kept.splice(at === -1 ? kept.length : at, 0, entry)
+  return kept
+}
+
+export interface WorktreeSetupRead {
+  setup: WorktreeSetup | null
+  rejected: string[]
+  error?: string
+}
+
+export function readWorktreeSetup(repo: string): WorktreeSetupRead {
+  const { worktreeSetup, worktreeSetupSource, error } = rawConfig()
+  if (error) return { setup: null, rejected: [], error }
+  if (worktreeSetupSource !== undefined && !Array.isArray(worktreeSetupSource))
+    return { setup: null, rejected: [], error: notASetupList }
+  return {
+    setup: worktreeSetup?.find((entry) => samePath(expandHome(entry.repo), repo)) ?? null,
+    rejected: refusedSetupPatterns(worktreeSetupSource, repo)
+  }
+}
+
+export function setWorktreeSetup(
+  repo: string,
+  setup: { copy: string[]; run: string }
+): SnowconfigResult {
+  let notList = false
+  const result = mutateConfig((cfg) => {
+    const next = withSetupEntry(cfg.worktreeSetupSource, repo, setup)
+    if (!next) {
+      notList = true
+      return false
+    }
+    if (JSON.stringify(next) === JSON.stringify(cfg.worktreeSetupSource ?? [])) return false
+    cfg.worktreeSetupSource = next.length ? next : undefined
+    return true
+  })
+  return notList ? { ...result, error: notASetupList } : result
+}
+
 let approvedCache: { stamp: string; entries: string[] } | null = null
 
 function approvedEntries(): string[] {
