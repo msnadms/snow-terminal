@@ -25,6 +25,7 @@ const redactedChannels = new Set([
   'snowconfig:setDefault',
   'snowconfig:removePreset',
   'snowconfig:chooseDir',
+  'project:describe',
   'worktreeSetup:get',
   'worktreeSetup:set'
 ])

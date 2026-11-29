@@ -24,7 +24,9 @@ import { useCollapsiblePane } from './useCollapsiblePane'
 import { useRepoDiscovery } from './useRepoDiscovery'
 import { useRunningCommands } from './useRunningCommands'
 import { CodeSearchContext, useCodeSearch } from './useCodeSearch'
-import { useSnowconfig, visiblePresetEntries, type Preset } from './useSnowconfig'
+import { useSnowconfig, type Preset } from './useSnowconfig'
+import { useProjectShapes } from './useProjectShapes'
+import { groupPresets, groupedPresets } from './presetGroups'
 import { useTabGroups } from './useTabGroups'
 import type { WorkflowReviewTarget } from './workflowRows'
 import {
@@ -123,10 +125,9 @@ function App(): React.JSX.Element {
     setWorkspaceOrder,
     error: presetsError
   } = useSnowconfig()
-  const visiblePresets = useMemo(
-    () => visiblePresetEntries(presets).map((e) => e.preset),
-    [presets]
-  )
+  const projectShapes = useProjectShapes(presets, activeId === 'home')
+  const presetGroups = useMemo(() => groupPresets(presets, projectShapes), [presets, projectShapes])
+  const visiblePresets = useMemo(() => groupedPresets(presetGroups), [presetGroups])
 
   const gitPane = useCollapsiblePane({
     min: GIT_MIN,
@@ -875,6 +876,7 @@ function App(): React.JSX.Element {
                 <HomePage
                   active={activeId === 'home'}
                   presets={presets}
+                  groups={presetGroups}
                   name={configName}
                   theme={themeName ?? 'theme'}
                   error={presetsError}

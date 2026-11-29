@@ -398,9 +398,19 @@ the live `presets` list; stale ones are silently skipped.
 
 **`hidden`** — a preset that exists only to be split into another. Dropped from the home page and the
 split menu; survives only in the home page's right-click "Add split" list, which is therefore also the
-only place it can be deleted. `HomePage` renders `visibleEntries` as `{ preset, index }` pairs so every
-`snowconfig:*` write carries the **config** index; the positional digit keybinds instead index `App`'s
+only place it can be deleted. `HomePage` renders `{ preset, index }` entries so every `snowconfig:*`
+write carries the **config** index; the positional digit keybinds instead index `App`'s
 `visiblePresets` so digits match what's on screen.
+
+**Home page groups.** Visible presets render as square cards grouped by `groupPresets`
+(`presetGroups.ts`): multi-repo folders first, then one group per `mainWorktreeRoot` (in first-seen
+config order, colored by `repoColor` so it matches the tab groups), then plain folders. `visiblePresets`
+is `groupedPresets` of that same list, which is what keeps digits matching the screen. Each card's
+shape comes from `project:describe` (`src/main/projects.ts`): `discoveryState` for the repo or child
+repos, plus a marker-file guess at the project kind (`markerKind`; `package.json` dependencies pick the
+JS framework) at the cwd, then the repo root, then one level of subfolders. A multi-repo card draws
+its children's kinds as an icon grid, one glyph per distinct kind. `useProjectShapes` loads on mount
+and re-asks when the home page shows or `git:reposChanged` fires.
 
 **`paneRatios`** — one fraction per top pane summing to 1, written on drag end from measured widths,
 read back as the `flexGrow` fallback scaled by pane count. Per preset, resolved through the captured

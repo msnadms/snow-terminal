@@ -33,7 +33,7 @@ async function isRepoDir(dir: string): Promise<boolean> {
   }
 }
 
-async function discoveryState(cwd?: string): Promise<DiscoveryState> {
+export async function discoveryState(cwd?: string): Promise<DiscoveryState> {
   const dir = cwd || os.homedir()
 
   const root = await worktreeRoot(dir)

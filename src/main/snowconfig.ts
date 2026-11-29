@@ -457,7 +457,7 @@ export function withSetupEntry(
   const entries: unknown[] = source ?? []
   const matches = setupEntryFor(repo)
   const at = entries.findIndex(matches)
-  const kept = entries.filter((item) => !matches(item))
+  const kept = entries.filter((_, index) => index !== at)
   if (!setup.copy.length && !setup.run) return kept
   const previous = at === -1 ? null : (entries[at] as Record<string, unknown>)
   const entry: Record<string, unknown> = previous ? { ...previous } : { repo: collapseHome(repo) }

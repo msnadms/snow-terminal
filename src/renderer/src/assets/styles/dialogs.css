@@ -65,9 +65,83 @@
   cursor: pointer;
 }
 
-.git-dialog-button:hover {
+.git-dialog-button:hover:not(:disabled) {
   color: var(--ui-accent, #a6dcf0);
   border-color: var(--ui-border-strong, #585b70);
+}
+
+.git-dialog-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.preset-dialog-folder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.preset-dialog-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--ui-text, #cdd6f4);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset-dialog-path-empty {
+  color: var(--ui-placeholder, #5d6f8f);
+}
+
+.preset-dialog-problem {
+  font-size: 11px;
+  color: var(--ui-danger, #f38ba8);
+}
+
+.preset-dialog-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ui-muted-text, #a6adc8);
+}
+
+.preset-dialog-icon {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 26px;
+  padding: 0;
+  color: var(--ui-placeholder, #5d6f8f);
+  background: var(--ui-surface, #1e1e2e);
+  border: 1px solid var(--ui-border, #313244);
+  border-radius: 4px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.preset-dialog-icon:hover {
+  border-color: var(--ui-border-hover, #45475a);
+}
+
+.preset-dialog-icon-on {
+  color: var(--ui-accent, #a6dcf0);
+}
+
+.nerd-folder {
+  display: block;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.nerd-eye {
+  display: block;
+  font-size: 16px;
+  line-height: 1;
 }
 
 .setup-dialog-form {

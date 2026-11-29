@@ -30,6 +30,7 @@ import type { SnowignoreResult } from '../main/snowignore'
 import type { DirListing, SearchResult } from '../main/files'
 import type { CodeSearchResult } from '../main/codeSearch'
 import type { Editor, EditorAvailability } from '../main/editors'
+import type { ProjectShape } from '../main/projects'
 import type { SnowconfigResult, Layout, Preset, WorktreeSetupEdit } from '../main/snowconfig'
 import type { WorktreeSetupSaved, WorktreeSetupState } from '../main/worktreeSetup'
 
@@ -224,6 +225,10 @@ const code = {
     ipcRenderer.invoke('code:search', root, word)
 }
 
+const project = {
+  describe: (cwd: string): Promise<ProjectShape> => ipcRenderer.invoke('project:describe', cwd)
+}
+
 const editor = {
   available: (): Promise<EditorAvailability> => ipcRenderer.invoke('editor:available'),
   open: (editor: Editor, cwd: string, path: string, line?: number): Promise<void> =>
@@ -376,6 +381,7 @@ const api = {
   files,
   code,
   editor,
+  project,
   workflow,
   pullRequests,
   theme,

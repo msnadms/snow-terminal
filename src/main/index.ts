@@ -9,6 +9,7 @@ import { registerLocalhostHandlers } from './localhost'
 import { registerFileHandlers, disposeFileWatchers } from './files'
 import { registerCodeSearchHandlers } from './codeSearch'
 import { registerEditorHandlers } from './editors'
+import { registerProjectHandlers } from './projects'
 import { registerGitHandlers, disposeGitWatchers } from './git'
 import { registerWorkflowHandlers } from './workflow'
 import { registerWorktreeSetupHandlers } from './worktreeSetup'
@@ -96,6 +97,7 @@ app.whenReady().then(() => {
   registerFileHandlers()
   registerCodeSearchHandlers()
   registerEditorHandlers()
+  registerProjectHandlers()
   initRegistry()
   registerGitHandlers()
   registerWorkflowHandlers()

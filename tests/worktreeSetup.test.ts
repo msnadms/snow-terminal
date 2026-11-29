@@ -96,6 +96,16 @@ describe('withSetupEntry', () => {
     ])
   })
 
+  it('touches only the first entry for the repo, keeping duplicates verbatim', () => {
+    const duplicate = { repo: repo, run: 'make', note: 'y' }
+    const source = [{ repo: '~/code/app', run: 'npm ci' }, duplicate]
+    expect(withSetupEntry(source, repo, { copy: [], run: 'npm install' })).toEqual([
+      { repo: '~/code/app', run: 'npm install' },
+      duplicate
+    ])
+    expect(withSetupEntry(source, repo, { copy: [], run: '' })).toEqual([duplicate])
+  })
+
   it('refuses a field that is not a list', () => {
     expect(withSetupEntry({ repo: '~/code/app' }, repo, { copy: [], run: '' })).toBeNull()
     expect(withSetupEntry('npm ci', repo, { copy: [], run: 'make' })).toBeNull()
