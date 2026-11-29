@@ -21,6 +21,7 @@ import type {
 } from '../main/gitTypes'
 import type { BrowserBounds, BrowserState } from '../main/browser'
 import type { WorkflowList, WorkflowOverview, WorkflowResult } from '../main/workflowTypes'
+import type { PullRequestStatus } from '../main/pullRequestTypes'
 import type { ThemeResult } from '../main/theme'
 import type { ThemeInstallResult } from '../main/themeInstall'
 import type { AgentsResult } from '../main/agents'
@@ -255,6 +256,11 @@ const workflow = {
   }
 }
 
+const pullRequests = {
+  status: (cwd: string, branches: string[]): Promise<PullRequestStatus> =>
+    ipcRenderer.invoke('pr:status', cwd, branches)
+}
+
 const theme = {
   get: (): Promise<ThemeResult> => ipcRenderer.invoke('theme:get'),
   list: (): Promise<string[]> => ipcRenderer.invoke('theme:list'),
@@ -363,6 +369,7 @@ const api = {
   code,
   editor,
   workflow,
+  pullRequests,
   theme,
   snowignore,
   snowconfig,

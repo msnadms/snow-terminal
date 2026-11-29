@@ -98,8 +98,8 @@
   background: color-mix(in srgb, var(--git-strong-text, #eef2fb) 75%, var(--git-muted, #78859c));
 }
 
-.code-link-opened {
-  visibility: hidden;
+.code-link-opened :is(.code-link-name, .code-link-lines, .code-link-dir) {
+  color: var(--git-muted, #78859c);
 }
 
 .code-link-dir {

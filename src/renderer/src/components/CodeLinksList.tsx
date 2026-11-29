@@ -56,15 +56,12 @@ function CodeLinksList({
         return (
           <button
             key={key}
-            className="code-link-row"
+            className={`code-link-row${unopened ? '' : ' code-link-opened'}`}
             disabled={!onOpenLink}
             title={`${link.path}${lines}`}
             onClick={() => onOpenLink?.({ root: links.root, ...link })}
           >
-            <span
-              className={`code-link-unopened${unopened ? '' : ' code-link-opened'}`}
-              aria-label={unopened ? 'Not opened yet' : undefined}
-            />
+            {unopened && <span className="code-link-unopened" aria-label="Not opened yet" />}
             {ambiguous.has(name) && <span className="code-link-dir">{dir}</span>}
             <span className="code-link-name">{name}</span>
             {lines && <span className="code-link-lines">{lines}</span>}

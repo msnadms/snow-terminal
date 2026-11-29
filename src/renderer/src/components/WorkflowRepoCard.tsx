@@ -1,5 +1,7 @@
 import { Fragment } from 'react'
 import { OverlapBadge, OverlapPanel } from './OverlapBadge'
+import PullRequestBadge from './PullRequestBadge'
+import type { PullRequestStatus } from '@renderer/usePullRequests'
 import { repoColor } from '@renderer/repoColor'
 import type { RepoOrder } from '@renderer/useRepoOrder'
 import {
@@ -24,6 +26,8 @@ interface WorkflowRepoCardProps {
   expanded: Set<string>
   menuBranch: string | null
   draft: string
+  pulls?: PullRequestStatus
+  onOpenUrl: (url: string) => void
   onToggleOverlaps: (key: string) => void
   onOpenMenu: (entry: WorkflowEntry, x: number, y: number) => void
   onLaunch: (entry: WorkflowEntry) => void
@@ -52,6 +56,8 @@ function WorkflowRepoCard({
   expanded,
   menuBranch,
   draft,
+  pulls,
+  onOpenUrl,
   onToggleOverlaps,
   onOpenMenu,
   onLaunch,
@@ -126,6 +132,11 @@ function WorkflowRepoCard({
         </div>
       )}
       {repo.error && <div className="wfm-note">{repo.error}</div>}
+      {pulls?.error && (
+        <div className="wfm-note wfm-pr-note" title={pulls.detail}>
+          Pull requests: {pulls.error}
+        </div>
+      )}
       <div className={`wfm-rows${hasRowStatus ? '' : ' wfm-rows-no-status'}`}>
         {rows.map(({ entry, activity, dir, signal }) => {
           const state = stateLabel(entry)
@@ -189,6 +200,15 @@ function WorkflowRepoCard({
                     expanded={isOpen}
                     onToggle={() => onToggleOverlaps(overlapKey)}
                   />
+                  {pulls &&
+                    Object.hasOwn(pulls.pulls, entry.branch) &&
+                    pulls.pulls[entry.branch] && (
+                      <PullRequestBadge
+                        pull={pulls.pulls[entry.branch]!}
+                        forge={pulls.forge}
+                        onOpen={onOpenUrl}
+                      />
+                    )}
                   {title && (
                     <span className="wfm-activity" title={title}>
                       {title}

@@ -11,6 +11,7 @@ import { registerCodeSearchHandlers } from './codeSearch'
 import { registerEditorHandlers } from './editors'
 import { registerGitHandlers, disposeGitWatchers } from './git'
 import { registerWorkflowHandlers } from './workflow'
+import { registerPullRequestHandlers } from './pullRequests'
 import { initRegistry, disposeRegistryWatcher } from './registry'
 import { registerThemeHandlers, disposeThemeWatcher } from './theme'
 import { registerSnowignoreHandlers, disposeSnowignoreWatcher } from './snowignore'
@@ -97,6 +98,7 @@ app.whenReady().then(() => {
   initRegistry()
   registerGitHandlers()
   registerWorkflowHandlers()
+  registerPullRequestHandlers()
   registerThemeHandlers()
   registerSnowignoreHandlers()
   registerSnowconfigHandlers()

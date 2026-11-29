@@ -219,6 +219,44 @@ An unrecognized host is a **failure**, not a fallback to the repo homepage. The 
 per-repo git config: `git config snow.pullRequestUrl "https://host/...?from={branch}&to={base}"`
 (`{branch}`, `{base}`, `{repo}` substituted), checked before the table.
 
+#### Pull request status
+
+The workspace manager draws each registered branch's pull request beside its overlap badge.
+`pr:status(repo, branches)` (`src/main/pullRequests.ts`) resolves the remote exactly as
+`git:openPullRequest` does and dispatches on its `webUrl`: `azureRepoOf` (`azureDevOps.ts`) for
+`dev.azure.com` / `*.visualstudio.com`, `githubRepoOf` (`github.ts`) for any host with a `github` label,
+anything else `supported: false` and nothing is drawn. Both normalize to one `PullRequestSummary`
+(`pullRequestTypes.ts`), so the renderer never knows the forge beyond `forge` choosing `#` or `!`.
+
+**GitHub** is one `gh api graphql --hostname <host>` per repo per 25 branches, one aliased
+`pullRequests(headRefName:)` per branch, so auth and Enterprise hosts are `gh`'s problem. `gh` exits
+non-zero on a partial GraphQL error while still printing data, so JSON stdout is used anyway — but a
+body with no `repository` is a failure (its `errors`/`message` becomes the error), never "no pull
+request". A pull request from another repository (`isCrossRepository`, Azure's `forkSource`) is never
+picked: `headRefName` matches any fork's branch of the same name.
+
+**Azure DevOps** is REST through Electron's `net.fetch` (Chromium's stack, so a corporate proxy and
+its certificates apply): the branch's pull requests, then for an open one its threads and policy
+evaluations (checks), each allowed to fail alone. The token is the first of `AZURE_DEVOPS_EXT_PAT`,
+**the credential git already holds for that remote** (`git credential fill` with `url=<remote>`, every
+prompt disabled — `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, empty `GIT_ASKPASS`,
+`credential.interactive=false` — and taken only when the helper answers for the API's own https host),
+then `az account get-access-token`. A JWT goes as `Bearer`, anything else as a PAT in `Basic`. A sign-in
+failure arrives as 203, a redirect, or an HTML page as often as a 401, so all of them are an auth
+failure, which drops the cached token. A cached token (GCM and `az` hand out hour-long JWTs) that fails
+is retried once with a fresh one before a sign-in failure is reported. Per-branch maps are
+`Object.create(null)` and the renderer looks them up with `Object.hasOwn`, since branch names are
+arbitrary keys. The token never leaves main and is never logged.
+
+Results cache per repo + branch list for `statusTtlMs` (the promise, so concurrent asks share one
+lookup); a result carrying an `error` is evicted once it settles, so a fresh sign-in shows on the next
+focus. One Azure branch failing does not stop the others — only an auth failure ends the sweep. On
+Windows `az` runs through a shell, so its timeout kills the whole tree with `taskkill /T`. `usePullRequests` asks only while the manager is `active`, keyed on the repos' existing branch
+names so an overview reload does not re-ask, and re-asks every minute and on window focus. A repo-level
+`error` renders as a muted note whose `detail` says how to sign in; it never opens a dialog. Badge
+units come from `pullRequestUnits` (`pullRequestText.ts`): a closed or merged pull request collapses to
+its number. Clicking opens the pull request in a browser tab.
+
 ## User config
 
 All config lives in `~/.config/snow/` (`$XDG_CONFIG_HOME/snow/` when set); `configDir()` in
@@ -295,7 +333,7 @@ whenever `blocked` is non-empty (piping an ignored file to the CLI is the exact 
 Session presets and app settings, as JSON:
 `{ presets: { name, cwd, default?, commands?, startupCommand?, splits?, paneRatios?, hidden? }[],
 name?, startupCommand?, commitAgent?, gradients?, theme?, tourSeen?, hooksPrompted?,
-workflowStashProtection?, keybinds?, layout?, externalProtocols? }`.
+workflowStashProtection?, keybinds?, layout?, externalProtocols?, worktreeSetup? }`.
 
 Entries missing a string `name`/`cwd` are dropped; a leading `~` in `cwd` expands **only on read**.
 
@@ -313,6 +351,8 @@ Entries missing a string `name`/`cwd` are dropped; a leading `~` in `cwd` expand
   each either origin-scoped (`"https://app.slack.com slack:"`, what **Always open** writes through
   `approveExternalProtocol`) or bare (`"slack:"`, any origin, hand-edited). `externalProtocolEntry`
   normalizes both; anything else is dropped on read.
+- `worktreeSetup` — `{ repo, copy?, run? }[]`, hand-edited, matched to a repo's main worktree root
+  through `samePath`. See _Worktree setup_.
 - `tourSeen` / `hooksPrompted` — one-time flags. They live here **deliberately instead of renderer
   `localStorage`**: a sync `localStorage.getItem` on the startup path was observed blocking the
   renderer for ~5 s while Chromium's DOM-Storage backend opened. No renderer code touches
@@ -1180,6 +1220,25 @@ load-bearing: `unregister` refuses while the worktree is still linked, so `demot
 `worktreeDirectory` replaces path-unsafe characters, which would collapse distinct branches onto one
 directory, so it appends a seven-character SHA-1 **only when sanitizing changed something**. Promoting
 onto a non-empty directory is refused, with a message naming the branch.
+
+#### Worktree setup
+
+A fresh worktree has none of the main checkout's gitignored files, so `workflow:create` and
+`workflow:promote` finish through `withWorktreeSetup` (`src/main/worktreeSetup.ts`), **outside** the
+repo lock and only on success. `copy` patterns become `:(glob)` pathspecs to one
+`ls-files -o -z` in the main checkout — git prunes directories no pattern can reach, so `.env*` never
+walks `node_modules`, and `*` does not cross `/` (`**/.env` does). Entries are copied, never linked — a
+symlinked file is copied from its target and a symlinked folder is refused (a linked `node_modules` is shared mutable state across branches, `node_modules/` in `.gitignore`
+does not match a symlink, and removal can reach through a junction), never over an existing file, never through a parent folder whose real path leaves the worktree (a
+tracked symlink or junction), and capped at `maxSetupFiles`. `setupPattern` refuses absolute paths, `..` segments and pathspec magic. A
+failed or capped copy returns `ok: false` **with** `worktree`, so both callers still open the tab. A
+promote whose parked work failed to restore returns `restoreFailed`, which skips setup entirely —
+neither `copy` nor `run` touches a worktree with conflicts to resolve.
+
+`run` is returned as `setup` and rides onto the new tab as `setupCommand`, which `Session` hands the
+**bottom** terminal as its startup command — visible, interruptible, and never re-run by a split,
+which inherits only the top pane's command. `Session` latches it into state on mount and `App` clears
+it from the tab (`onSetupStarted`), so a remount (a `PaneBoundary` reload) does not run it again. Dependencies belong in `run` (`npm ci`), not `copy`.
 
 **Launch** resolves per row: a usable worktree opens (or focuses) its tab, the branch checked out in the
 main worktree opens a tab on the repo root, and a park-mode workflow is **promoted first**. A launched

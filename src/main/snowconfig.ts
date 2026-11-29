@@ -27,6 +27,12 @@ export interface Layout {
   bottomCollapsed?: boolean
 }
 
+export interface WorktreeSetup {
+  repo: string
+  copy?: string[]
+  run?: string
+}
+
 export type CommitAgent = 'claude' | 'codex'
 export type WorkflowStashProtection = 'warn' | 'deny' | 'off'
 
@@ -47,6 +53,7 @@ export interface SnowConfig {
   layout?: Layout
   workspaceOrder?: string[]
   externalProtocols?: string[]
+  worktreeSetup?: WorktreeSetup[]
 }
 
 export interface SnowconfigResult {
@@ -121,6 +128,36 @@ function validateExternalProtocols(raw: unknown, key: string): string[] {
     if (typeof item !== 'string') continue
     const entry = externalProtocolEntry(item)
     if (entry && !result.includes(entry)) result.push(entry)
+  }
+  return result
+}
+
+export function setupPattern(raw: string): string | null {
+  const pattern = raw.trim().replaceAll('\\', '/')
+  if (!pattern || pattern.startsWith('/') || pattern.startsWith(':')) return null
+  if (/^[A-Za-z]:/.test(pattern)) return null
+  if (pattern.split('/').includes('..')) return null
+  return pattern
+}
+
+export function validateWorktreeSetup(raw: unknown, key: string): WorktreeSetup[] {
+  if (!raw || typeof raw !== 'object') return []
+  const value = (raw as Record<string, unknown>)[key]
+  if (!Array.isArray(value)) return []
+  const result: WorktreeSetup[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const o = item as Record<string, unknown>
+    if (typeof o.repo !== 'string' || !o.repo.trim()) continue
+    const entry: WorktreeSetup = { repo: o.repo.trim() }
+    const copy: string[] = []
+    for (const candidate of validateCommandList(o.copy)) {
+      const pattern = setupPattern(candidate)
+      if (pattern && !copy.includes(pattern)) copy.push(pattern)
+    }
+    if (copy.length) entry.copy = copy
+    if (typeof o.run === 'string' && o.run.trim()) entry.run = o.run.trim()
+    if (entry.copy || entry.run) result.push(entry)
   }
   return result
 }
@@ -242,6 +279,8 @@ interface RawConfig {
   layout: Layout | null
   workspaceOrder: string[] | null
   externalProtocols: string[] | null
+  worktreeSetup: WorktreeSetup[] | null
+  worktreeSetupSource: unknown
   error: string | null
 }
 
@@ -263,6 +302,9 @@ function rawConfig(): RawConfig {
       layout: validateLayout(raw, 'layout'),
       workspaceOrder: validateWorkspaceOrderField(raw, 'workspaceOrder'),
       externalProtocols: validateExternalProtocols(raw, 'externalProtocols'),
+      worktreeSetup: validateWorktreeSetup(raw, 'worktreeSetup'),
+      worktreeSetupSource:
+        raw && typeof raw === 'object' ? (raw as Record<string, unknown>).worktreeSetup : undefined,
       error: null
     }
   } catch (err) {
@@ -282,6 +324,8 @@ function rawConfig(): RawConfig {
         layout: null,
         workspaceOrder: null,
         externalProtocols: null,
+        worktreeSetup: null,
+        worktreeSetupSource: undefined,
         error: null
       }
     return {
@@ -298,6 +342,8 @@ function rawConfig(): RawConfig {
       layout: null,
       workspaceOrder: null,
       externalProtocols: null,
+      worktreeSetup: null,
+      worktreeSetupSource: undefined,
       error: e.message
     }
   }
@@ -319,6 +365,7 @@ function readSnowconfig(): SnowconfigResult {
     layout,
     workspaceOrder,
     externalProtocols,
+    worktreeSetup,
     error
   } = rawConfig()
   return {
@@ -335,7 +382,8 @@ function readSnowconfig(): SnowconfigResult {
       ...(keybinds ? { keybinds } : {}),
       ...(layout ? { layout } : {}),
       ...(workspaceOrder?.length ? { workspaceOrder } : {}),
-      ...(externalProtocols?.length ? { externalProtocols } : {})
+      ...(externalProtocols?.length ? { externalProtocols } : {}),
+      ...(worktreeSetup?.length ? { worktreeSetup } : {})
     },
     path: file,
     error
@@ -352,6 +400,11 @@ export function activeCommitAgent(): CommitAgent {
 
 export function activeWorkflowStashProtection(): WorkflowStashProtection {
   return rawConfig().workflowStashProtection ?? 'deny'
+}
+
+export function worktreeSetupFor(repo: string): WorktreeSetup | null {
+  const { worktreeSetup } = rawConfig()
+  return worktreeSetup?.find((entry) => samePath(expandHome(entry.repo), repo)) ?? null
 }
 
 let approvedCache: { stamp: string; entries: string[] } | null = null
@@ -386,6 +439,8 @@ function writeConfig(next: Omit<RawConfig, 'error'>): SnowconfigResult {
     if (next.layout) data.layout = next.layout
     if (next.workspaceOrder?.length) data.workspaceOrder = next.workspaceOrder
     if (next.externalProtocols?.length) data.externalProtocols = next.externalProtocols
+    if (next.worktreeSetupSource !== undefined)
+      data.worktreeSetup = next.worktreeSetupSource as WorktreeSetup[]
     fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`)
   } catch (err) {
     return { config: { presets: [] }, path: file, error: (err as Error).message }
@@ -408,6 +463,8 @@ function mutateConfig(mutate: (cfg: Omit<RawConfig, 'error'>) => boolean): Snowc
     layout,
     workspaceOrder,
     externalProtocols,
+    worktreeSetup,
+    worktreeSetupSource,
     error
   } = rawConfig()
   if (error) return readSnowconfig()
@@ -424,7 +481,9 @@ function mutateConfig(mutate: (cfg: Omit<RawConfig, 'error'>) => boolean): Snowc
     keybinds,
     layout,
     workspaceOrder,
-    externalProtocols
+    externalProtocols,
+    worktreeSetup,
+    worktreeSetupSource
   }
   if (!mutate(cfg)) return readSnowconfig()
   return writeConfig(cfg)

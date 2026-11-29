@@ -29,6 +29,7 @@ import { useTabGroups } from './useTabGroups'
 import type { WorkflowReviewTarget } from './workflowRows'
 import {
   actionReposOf,
+  browserTabShowing,
   commandItemsOf,
   commandPresetsOf,
   inheritedPreset,
@@ -87,6 +88,7 @@ function App(): React.JSX.Element {
   const [turns, setTurns] = useState<Record<number, TabTurn>>({})
   const [panelChoices, setPanelChoices] = useState<Record<number, PanelChoice>>({})
   const [browserTitles, setBrowserTitles] = useState<Record<number, string>>({})
+  const browserUrlsRef = useRef<Record<number, string>>({})
   const [terminalStatuses, setTerminalStatuses] = useState<TerminalStatuses>({})
   const [titles, setTitles] = useState<Record<number, string>>({})
   const [interruptedTerminals, setInterruptedTerminals] = useState<Record<number, number>>({})
@@ -486,6 +488,15 @@ function App(): React.JSX.Element {
     [openTab]
   )
 
+  const openPullRequest = useCallback(
+    (url: string): void => {
+      const existing = browserTabShowing(tabsRef.current, browserUrlsRef.current, url)
+      if (existing === undefined) openBrowser(url)
+      else setActiveId(existing)
+    },
+    [openBrowser]
+  )
+
   const openBlankBrowser = useCallback(() => {
     openBrowser()
   }, [openBrowser])
@@ -511,6 +522,16 @@ function App(): React.JSX.Element {
   const splitActiveBlank = useCallback(() => {
     splitActive()
   }, [splitActive])
+
+  const handleSetupStarted = useCallback((sessionId: number): void => {
+    setTabs((prev) =>
+      prev.map((tab) =>
+        tab.id === sessionId && tab.kind === 'shell' && tab.setupCommand
+          ? { ...tab, setupCommand: undefined }
+          : tab
+      )
+    )
+  }, [])
 
   const closeOverlay = useCallback((sessionId: number): void => {
     setOverlays((prev) => {
@@ -664,6 +685,7 @@ function App(): React.JSX.Element {
     setTurns(dropKeys)
     setPanelChoices(dropKeys)
     setBrowserTitles(dropKeys)
+    browserUrlsRef.current = dropKeys(browserUrlsRef.current)
     setTerminalStatuses(dropKeys)
     setTitles(dropKeys)
   }, [])
@@ -671,7 +693,7 @@ function App(): React.JSX.Element {
   const closeSession = useCallback((id: number): void => closeSessions([id]), [closeSessions])
 
   const openWorktree = useCallback(
-    (worktree: string, repo?: string): void => {
+    (worktree: string, repo?: string, setup?: string): void => {
       const existing = tabsRef.current.find(
         (tab) =>
           tab.kind === 'shell' &&
@@ -696,7 +718,8 @@ function App(): React.JSX.Element {
           cwd: worktree,
           startupCommand: inherited?.startupCommand,
           presetName: inherited?.name,
-          bottomTerminalId: nextTerminalId()
+          bottomTerminalId: nextTerminalId(),
+          setupCommand: setup
         }
       ])
       setCwds((prev) => ({ ...prev, [id]: worktree }))
@@ -865,6 +888,7 @@ function App(): React.JSX.Element {
                   onCloseSession={closeSession}
                   onOpenDiff={openDiff}
                   onReviewAll={openReview}
+                  onOpenUrl={openPullRequest}
                   onCloseWorktree={closeWorktree}
                   sessionStatuses={sessionDirStatuses}
                   sessionTitles={sessionDirTitles}
@@ -933,6 +957,9 @@ function App(): React.JSX.Element {
                         onTitle={(title) =>
                           setBrowserTitles((prev) => ({ ...prev, [tab.id]: title }))
                         }
+                        onUrl={(url) => {
+                          browserUrlsRef.current[tab.id] = url
+                        }}
                       />
                     </PaneBoundary>
                   )
@@ -945,6 +972,7 @@ function App(): React.JSX.Element {
                       cwd={tab.cwd}
                       panes={panes[tab.id] ?? []}
                       startupCommand={tab.startupCommand ?? startupCommand ?? 'claude'}
+                      setupCommand={tab.setupCommand}
                       split={splits[tab.id]}
                       overlay={overlays[tab.id]}
                       turn={turns[tab.id]}
@@ -957,6 +985,7 @@ function App(): React.JSX.Element {
                       onCloseSplit={closeSplit}
                       onCloseOverlay={closeOverlay}
                       onOpenCommit={openCommit}
+                      onSetupStarted={handleSetupStarted}
                       onClosePane={closePane}
                       onCwd={handleSessionCwd}
                       onStatus={handleSessionStatus}

@@ -497,6 +497,34 @@ button.wfm-inbox:focus-visible {
   font-size: 20px;
 }
 
+.wfm-pr-glyph {
+  font-size: 12px;
+}
+
+.wfm-pr-neutral {
+  color: var(--ui-accent, #a6dcf0);
+}
+
+.wfm-pr-success {
+  color: var(--ui-success, #a6e3a1);
+}
+
+.wfm-pr-warning {
+  color: var(--ui-warning, #f9e2af);
+}
+
+.wfm-pr-danger {
+  color: var(--ui-danger, #f38ba8);
+}
+
+.wfm-pr-faint {
+  color: var(--ui-faint-text, #6c7086);
+}
+
+.wfm-pr-note {
+  color: var(--ui-faint-text, #6c7086);
+}
+
 .wfm-overlaps {
   grid-column: 1 / -1;
   display: flex;

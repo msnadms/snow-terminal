@@ -21,7 +21,7 @@ import {
 
 interface WorkflowSelectProps {
   cwd?: string
-  onOpenWorktree?: (cwd: string) => void
+  onOpenWorktree?: (cwd: string, repo?: string, setup?: string) => void
   onCloseWorktree?: (cwd: string) => void
   onManage?: () => void
   agentSessions: AgentSession[]
@@ -132,7 +132,7 @@ function WorkflowSelect({
     setOpen(false)
     action.run(async () => {
       const result = await window.api.workflow.promote(cwd, entry.branch)
-      if (result.worktree) onOpenWorktree?.(result.worktree)
+      if (result.worktree) onOpenWorktree?.(result.worktree, undefined, result.setup)
       return result
     }, 'Creating workspace…')
   }
@@ -166,7 +166,7 @@ function WorkflowSelect({
     setOpen(false)
     action.run(async () => {
       const result = await window.api.workflow.create(cwd, name)
-      if (result.worktree) onOpenWorktree?.(result.worktree)
+      if (result.worktree) onOpenWorktree?.(result.worktree, undefined, result.setup)
       return result
     }, 'Creating…')
   }

@@ -83,4 +83,9 @@ export interface WorkflowOverview {
   error: string | null
 }
 
-export type WorkflowResult = GitCheckoutResult & { worktree?: string }
+export type WorkflowResult = GitCheckoutResult & {
+  worktree?: string
+  created?: boolean
+  restoreFailed?: boolean
+  setup?: string
+}

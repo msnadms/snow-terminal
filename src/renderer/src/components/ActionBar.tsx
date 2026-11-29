@@ -17,7 +17,7 @@ interface ActionBarProps {
   frozen: boolean
   onFreeze: (frozen: boolean) => void
   onOpenPullRequest: (url: string) => void
-  onOpenWorktree?: (cwd: string) => void
+  onOpenWorktree?: (cwd: string, repo?: string, setup?: string) => void
   onCloseWorktree?: (cwd: string) => void
   onManageWorkflows?: () => void
   agentSessions: AgentSession[]

@@ -13,6 +13,7 @@ import { useGitColors } from '@renderer/useGitColors'
 import { useMediaQuery } from '@renderer/useMediaQuery'
 import { useRepoOrder } from '@renderer/useRepoOrder'
 import { useWorkflowOverview } from '@renderer/useWorkflowOverview'
+import { usePullRequests } from '@renderer/usePullRequests'
 import type { AgentSession } from '@renderer/useAgents'
 import {
   staleTitle,
@@ -52,11 +53,12 @@ const emptyIndex = new Map<string, IndexedActivity>()
 
 interface WorkflowManagerProps {
   active: boolean
-  onLaunch: (dir: string, repo: string) => void
+  onLaunch: (dir: string, repo: string, setup?: string) => void
   onSelectSession: (id: number) => void
   onCloseSession: (id: number) => void
   onOpenDiff: (cwd: string, branch: string) => void
   onReviewAll: (targets: WorkflowReviewTarget[]) => void
+  onOpenUrl: (url: string) => void
   onCloseWorktree?: (dir: string) => void
   sessionStatuses: Record<string, SessionStatus>
   sessionTitles: Record<string, string>
@@ -77,6 +79,7 @@ function WorkflowManager({
   onCloseSession,
   onOpenDiff,
   onReviewAll,
+  onOpenUrl,
   onCloseWorktree,
   sessionStatuses,
   sessionTitles,
@@ -103,6 +106,7 @@ function WorkflowManager({
     [openSessions]
   )
   const overview = useWorkflowOverview(active, refreshKey, sessionDirectoryKey)
+  const pullRequests = usePullRequests(active, overview?.repos)
 
   const toggleOverlaps = (key: string): void =>
     setExpanded((current) => {
@@ -192,9 +196,9 @@ function WorkflowManager({
       }
 
     const result = await window.api.workflow.promote(repo.repo, entry.branch)
-    if (!result.ok) return failureOf(result)
-    if (result.worktree) onLaunch(result.worktree, repo.repo)
-    return null
+    if (result.worktree && (result.ok || result.created))
+      onLaunch(result.worktree, repo.repo, result.setup)
+    return result.ok ? null : failureOf(result)
   }
 
   const launch = (repo: WorkflowRepo, entry: WorkflowEntry): void => {
@@ -226,7 +230,7 @@ function WorkflowManager({
     setDrafts((prev) => ({ ...prev, [repo.repo]: '' }))
     action.run(async () => {
       const result = await window.api.workflow.create(repo.repo, name)
-      if (result.worktree) onLaunch(result.worktree, repo.repo)
+      if (result.worktree) onLaunch(result.worktree, repo.repo, result.setup)
       return result
     }, 'Creating…')
   }
@@ -325,6 +329,8 @@ function WorkflowManager({
       expanded={expanded}
       menuBranch={workflowMenu?.repo.repo === repo.repo ? workflowMenu.entry.branch : null}
       draft={drafts[repo.repo] ?? ''}
+      pulls={pullRequests[repo.repo]}
+      onOpenUrl={onOpenUrl}
       onToggleOverlaps={toggleOverlaps}
       onOpenMenu={(entry, x, y) => setWorkflowMenu({ repo, entry, x, y })}
       onLaunch={(entry) => launch(repo, entry)}

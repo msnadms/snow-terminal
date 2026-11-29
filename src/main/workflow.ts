@@ -36,6 +36,7 @@ import {
   stillLinked,
   worktreeDirectory
 } from './worktrees'
+import { withWorktreeSetup } from './worktreeSetup'
 
 function recordFor(records: WorkflowRecord[], branch: string): WorkflowRecord | undefined {
   return records.find((record) => record.branch === branch)
@@ -147,7 +148,7 @@ export function registerWorkflowHandlers(): void {
       const repo = await mainWorktreeRoot(cwd)
       if (!repo) return { ok: false, error: 'Not a git repository' }
 
-      return withRepoLock(cwd, async (): Promise<WorkflowResult> => {
+      const created = await withRepoLock(cwd, async (): Promise<WorkflowResult> => {
         try {
           const existing = await gitFor(cwd).branchLocal()
           if (existing.all.includes(name)) return { ok: false, error: 'Branch already exists' }
@@ -174,11 +175,13 @@ export function registerWorkflowHandlers(): void {
             ok: false,
             error: `Created ${name}'s workspace, but could not register it in ${workflowsPath()}`,
             detail: failure,
-            worktree: destination
+            worktree: destination,
+            created: true
           }
 
-        return { ok: true, branch: name, worktree: destination }
+        return { ok: true, branch: name, worktree: destination, created: true }
       }).catch(fail)
+      return withWorktreeSetup(created)
     }
   )
 
@@ -188,7 +191,7 @@ export function registerWorkflowHandlers(): void {
       const name = (branch ?? '').trim()
       if (!name) return { ok: false, error: 'Workflow required' }
 
-      return withRepoLock(cwd, async (): Promise<WorkflowResult> => {
+      const promoted = await withRepoLock(cwd, async (): Promise<WorkflowResult> => {
         const repo = await mainWorktreeRoot(cwd)
         if (!repo) return { ok: false, error: 'Not a git repository' }
         const { records, error } = recordsFor(repo)
@@ -239,7 +242,9 @@ export function registerWorkflowHandlers(): void {
                 ? `The worktree was created but could not be registered: ${failure}`
                 : `The worktree was created at ${collapseHome(destination)}. Open it to resolve the problem.`
             ].join('\n\n'),
-            worktree: destination
+            worktree: destination,
+            created: true,
+            restoreFailed: true
           }
         }
 
@@ -249,11 +254,13 @@ export function registerWorkflowHandlers(): void {
             ok: false,
             error: `Created ${name}'s worktree, but could not update ${workflowsPath()}`,
             detail: failure,
-            worktree: destination
+            worktree: destination,
+            created: true
           }
         }
-        return { ok: true, branch: name, worktree: destination }
+        return { ok: true, branch: name, worktree: destination, created: true }
       }).catch(fail)
+      return withWorktreeSetup(promoted)
     }
   )
 

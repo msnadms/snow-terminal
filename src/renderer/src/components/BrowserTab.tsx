@@ -5,6 +5,7 @@ interface BrowserTabProps {
   initialUrl: string
   active: boolean
   onTitle?: (title: string) => void
+  onUrl?: (url: string) => void
   onClose?: () => void
 }
 
@@ -30,12 +31,14 @@ function BrowserTab({
   initialUrl,
   active,
   onTitle,
+  onUrl,
   onClose
 }: BrowserTabProps): React.JSX.Element {
   const viewportRef = useRef<HTMLDivElement>(null)
   const activeRef = useRef(active)
   const editingRef = useRef(false)
   const onTitleRef = useRef(onTitle)
+  const onUrlRef = useRef(onUrl)
   const lastTitleRef = useRef<string | null>(null)
   const [address, setAddress] = useState(initialUrl === 'about:blank' ? '' : initialUrl)
   const [nav, setNav] = useState({ canGoBack: false, canGoForward: false, loading: false })
@@ -43,7 +46,8 @@ function BrowserTab({
 
   useEffect(() => {
     onTitleRef.current = onTitle
-  }, [onTitle])
+    onUrlRef.current = onUrl
+  }, [onTitle, onUrl])
 
   const pushBounds = useCallback((): void => {
     const viewport = viewportRef.current
@@ -74,6 +78,7 @@ function BrowserTab({
         lastTitleRef.current = title
         onTitleRef.current?.(title)
       }
+      if (state.url) onUrlRef.current?.(state.url)
       if (!editingRef.current && state.url && state.url !== 'about:blank') setAddress(state.url)
     })
 

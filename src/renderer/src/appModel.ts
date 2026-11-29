@@ -24,6 +24,7 @@ export type ShellTab = {
   startupCommand?: string
   presetName?: string
   bottomTerminalId: number
+  setupCommand?: string
 }
 
 export type Tab =
@@ -610,4 +611,24 @@ export function matchParts(name: string, query: string): { text: string; match: 
   }
   if (from < name.length) parts.push({ text: name.slice(from), match: false })
   return parts
+}
+
+function pageKey(url: string): string {
+  try {
+    const parsed = new URL(url)
+    parsed.hash = ''
+    return parsed.href.replace(/\/+$/, '')
+  } catch {
+    return url
+  }
+}
+
+export function browserTabShowing(
+  tabs: Tab[],
+  urls: Record<number, string>,
+  url: string
+): number | undefined {
+  const wanted = pageKey(url)
+  return tabs.find((tab) => tab.kind === 'browser' && pageKey(urls[tab.id] ?? tab.url) === wanted)
+    ?.id
 }

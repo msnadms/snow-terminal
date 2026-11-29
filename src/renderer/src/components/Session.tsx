@@ -24,6 +24,7 @@ interface SessionProps {
   cwd?: string
   panes: Pane[]
   startupCommand: string
+  setupCommand?: string
   split?: Split
   overlay?: Overlay
   turn?: TabTurn
@@ -37,6 +38,7 @@ interface SessionProps {
   onCloseSplit: (sessionId: number) => void
   onCloseOverlay: (sessionId: number) => void
   onOpenCommit: (cwd: string, hash: string) => void
+  onSetupStarted: (sessionId: number) => void
   onCwd: (sessionId: number, cwd: string) => void
   onStatus: (sessionId: number, terminalStatuses: Record<number, SessionStatus>) => void
   onTitle: (sessionId: number, title: string) => void
@@ -86,6 +88,7 @@ function Session({
   cwd,
   panes,
   startupCommand,
+  setupCommand,
   split,
   overlay,
   turn,
@@ -99,6 +102,7 @@ function Session({
   onCloseSplit,
   onCloseOverlay,
   onOpenCommit,
+  onSetupStarted,
   onCwd,
   onStatus,
   onTitle,
@@ -107,6 +111,11 @@ function Session({
   const hostRef = useRef<HTMLDivElement>(null)
   const mainRef = useRef<HTMLDivElement>(null)
   const lastTopRef = useRef(0)
+  const [setup] = useState(setupCommand)
+
+  useEffect(() => {
+    if (setupCommand) onSetupStarted(id)
+  }, [id, setupCommand, onSetupStarted])
 
   const [terminalStatuses, setTerminalStatuses] = useState<Record<number, SessionStatus>>({})
   const [wasActive, setWasActive] = useState(active)
@@ -351,6 +360,7 @@ function Session({
         <Terminal
           terminalId={bottomTerminalId}
           cwd={cwd}
+          startupCommand={setup}
           onCwd={handleBottomCwd}
           onStatus={paneStatusCbs[bottomTerminalId]}
           onInterrupt={() => handleInterrupt(bottomTerminalId)}
