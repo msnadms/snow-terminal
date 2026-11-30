@@ -49,7 +49,7 @@ try {
     absWorkingDir: root,
     stdin: {
       contents: `
-        export { defaultBranch } from './src/main/gitCore.ts';
+        export { defaultBranch, forgetDefaultBranches } from './src/main/gitCore.ts';
         export { describeSessionComparison } from './src/main/overlaps.ts';
         export { describeWorkflows } from './src/main/workflowDescribe.ts';
         export { mergeRuns } from './src/main/mergeCheck.ts';
@@ -63,7 +63,13 @@ try {
     format: 'cjs',
     plugins: [electronFacade]
   })
-  const { defaultBranch, describeSessionComparison, describeWorkflows, mergeRuns } = require(bundle)
+  const {
+    defaultBranch,
+    describeSessionComparison,
+    describeWorkflows,
+    forgetDefaultBranches,
+    mergeRuns
+  } = require(bundle)
 
   // A local main branch does not prove origin/main exists. Returning it as a remote target makes
   // callers try to create worktrees from a ref that cannot resolve.
@@ -79,8 +85,10 @@ try {
   assert.equal(await defaultBranch(localOnly, false), null)
 
   git(localOnly, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  forgetDefaultBranches()
   assert.deepEqual(await defaultBranch(localOnly, false), { remote: 'origin', branch: 'main' })
   git(localOnly, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/missing')
+  forgetDefaultBranches()
   assert.deepEqual(await defaultBranch(localOnly, false), { remote: 'origin', branch: 'main' })
 
   // Detailed workflow overlaps cover committed changes, both sides of staged renames, the real
@@ -110,6 +118,7 @@ try {
   git(repo, 'commit', '-m', 'base')
   git(repo, 'remote', 'add', 'origin', 'https://example.invalid/snow.git')
   git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  forgetDefaultBranches()
   for (const branch of [
     'workflow-one',
     'workflow-two',
@@ -179,6 +188,7 @@ try {
   git(repo, 'add', 'drift.txt', 'working-drift.txt')
   git(repo, 'commit', '-m', 'main changes drift paths')
   git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+  forgetDefaultBranches()
 
   // Identical local and remote refs are evaluated and labelled once.
   const syncedComparison = await describeSessionComparison(loose)
