@@ -17,7 +17,9 @@ export function useSnowconfig(): {
   workspaceOrder: string[]
   setWorkspaceOrder: (order: string[]) => Promise<SnowconfigResult>
   error: string | null
+  loaded: boolean
 } {
+  const [loaded, setLoaded] = useState(false)
   const [presets, setPresets] = useState<Preset[]>([])
   const [name, setName] = useState<string | null>(null)
   const [startupCommand, setStartupCommand] = useState<string | null>(null)
@@ -47,6 +49,7 @@ export function useSnowconfig(): {
       setKeybinds(result.config.keybinds ?? {})
       setLayout(result.config.layout ?? {})
       setWorkspaceOrderState(result.config.workspaceOrder ?? [])
+      setLoaded(true)
     }
 
     window.api.snowconfig.get().then(receive)
@@ -75,6 +78,7 @@ export function useSnowconfig(): {
     layout,
     workspaceOrder,
     setWorkspaceOrder,
-    error
+    error,
+    loaded
   }
 }

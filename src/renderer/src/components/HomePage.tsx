@@ -17,6 +17,7 @@ interface HomePageProps {
   active: boolean
   presets: Preset[]
   groups: PresetGroup[]
+  ready: boolean
   name: string | null
   theme: string
   error: string | null
@@ -99,6 +100,7 @@ function HomePage({
   active,
   presets,
   groups,
+  ready,
   name: greetingName,
   theme,
   error,
@@ -157,6 +159,11 @@ function HomePage({
 
   const lanes = useGitColors()?.lanes
 
+  const groupOffsets = groups.reduce<number[]>(
+    (offsets, group, i) => [...offsets, offsets[i] + group.entries.length],
+    [0]
+  )
+
   const addSection = (
     <section className="home-group home-group-add">
       <div className="home-group-title" aria-hidden="true">
@@ -166,6 +173,7 @@ function HomePage({
         <button
           type="button"
           className="home-preset-add"
+          style={{ '--card-index': groupOffsets[groups.length] } as React.CSSProperties}
           disabled={!!error}
           onClick={() => setAdding(true)}
           aria-label="Add preset"
@@ -177,7 +185,7 @@ function HomePage({
     </section>
   )
 
-  const renderGroup = (group: PresetGroup): React.JSX.Element => {
+  const renderGroup = (group: PresetGroup, groupIndex: number): React.JSX.Element => {
     return (
       <section
         key={group.key}
@@ -194,10 +202,11 @@ function HomePage({
           <span className="home-group-name">{groupTitle(group)}</span>
         </div>
         <div className="home-group-cards">
-          {group.entries.map(({ preset, index: i, shape, icons }) => (
+          {group.entries.map(({ preset, index: i, shape, icons }, position) => (
             <div
               key={i}
               className="home-preset"
+              style={{ '--card-index': groupOffsets[groupIndex] + position } as React.CSSProperties}
               onContextMenu={(e) => {
                 if (error) return
                 e.preventDefault()
@@ -264,7 +273,7 @@ function HomePage({
         <span className="home-config-icon">{'\u{f07b}'}</span>
         <span>config</span>
       </button>
-      <div className="home-content" ref={contentRef}>
+      <div className={`home-content${ready ? ' home-content-ready' : ''}`} ref={contentRef}>
         <div className="home-title">
           {greetingName ? `${chooseGreeting()}, ${greetingName}` : 'snow'}
         </div>

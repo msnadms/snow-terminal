@@ -123,9 +123,14 @@ function App(): React.JSX.Element {
     layout,
     workspaceOrder,
     setWorkspaceOrder,
-    error: presetsError
+    error: presetsError,
+    loaded: configLoaded
   } = useSnowconfig()
-  const projectShapes = useProjectShapes(presets, activeId === 'home')
+  const { shapes: projectShapes, ready: presetsReady } = useProjectShapes(
+    presets,
+    configLoaded,
+    activeId === 'home'
+  )
   const presetGroups = useMemo(() => groupPresets(presets, projectShapes), [presets, projectShapes])
   const visiblePresets = useMemo(() => groupedPresets(presetGroups), [presetGroups])
 
@@ -877,6 +882,7 @@ function App(): React.JSX.Element {
                   active={activeId === 'home'}
                   presets={presets}
                   groups={presetGroups}
+                  ready={presetsReady}
                   name={configName}
                   theme={themeName ?? 'theme'}
                   error={presetsError}

@@ -4,6 +4,7 @@ import type { ProjectShape } from './projectIcons'
 import type { Preset } from './useSnowconfig'
 
 const shapeTtlMs = 60_000
+const readyFallbackMs = 2_000
 
 interface Asked {
   at: number
@@ -11,8 +12,14 @@ interface Asked {
   token: object
 }
 
-export function useProjectShapes(presets: Preset[], active: boolean): Record<string, ProjectShape> {
+export function useProjectShapes(
+  presets: Preset[],
+  loaded: boolean,
+  active: boolean
+): { shapes: Record<string, ProjectShape>; ready: boolean } {
   const [shapes, setShapes] = useState<Record<string, ProjectShape>>({})
+  const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set())
+  const [ready, setReady] = useState(false)
   const [epoch, setEpoch] = useState(0)
   const asked = useRef(new Map<string, Asked>())
   const cwdKey = useMemo(
@@ -23,6 +30,15 @@ export function useProjectShapes(presets: Preset[], active: boolean): Record<str
       ).join('\n'),
     [presets]
   )
+
+  const allSettled = loaded && (!cwdKey || cwdKey.split('\n').every((cwd) => settled.has(cwd)))
+  if (allSettled && !ready) setReady(true)
+
+  useEffect(() => {
+    if (!loaded || ready) return
+    const timer = setTimeout(() => setReady(true), readyFallbackMs)
+    return () => clearTimeout(timer)
+  }, [loaded, ready])
 
   useEffect(() => window.api.git.onReposChanged(() => setEpoch((value) => value + 1)), [])
 
@@ -45,11 +61,12 @@ export function useProjectShapes(presets: Preset[], active: boolean): Record<str
         }
       })
     ).then((resolved) => {
+      setSettled((previous) => new Set([...previous, ...stale]))
       const current = resolved.flat().filter(([cwd]) => asked.current.get(cwd)?.token === token)
       if (current.length === 0) return
       setShapes((previous) => ({ ...previous, ...Object.fromEntries(current) }))
     })
   }, [cwdKey, active, epoch])
 
-  return shapes
+  return { shapes, ready }
 }
