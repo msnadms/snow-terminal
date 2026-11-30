@@ -1,11 +1,12 @@
 import { basename, normalizePath } from './format'
-import type { ProjectShape } from './projectIcons'
+import { presetIcons, type ChildIcon, type IconPart, type ProjectShape } from './projectIcons'
 import type { Preset } from './useSnowconfig'
 
 export interface PresetEntry {
   preset: Preset
   index: number
   shape: ProjectShape | undefined
+  icons: ChildIcon[]
 }
 
 export type PresetGroup =
@@ -27,10 +28,21 @@ export function groupPresets(
   const multi: PresetEntry[] = []
   const other: PresetEntry[] = []
 
+  const byName = new Map<string, Preset>()
+  for (const preset of presets) if (!byName.has(preset.name)) byName.set(preset.name, preset)
+  const partOf = (preset: Preset | undefined, primary = false): IconPart[] => {
+    const shape = preset && shapes[preset.cwd]
+    return shape ? [{ name: preset.name, shape, primary }] : []
+  }
+
   presets.forEach((preset, index) => {
     if (preset.hidden) return
     const shape = shapes[preset.cwd]
-    const entry = { preset, index, shape }
+    const icons = presetIcons([
+      ...partOf(preset, true),
+      ...(preset.splits ?? []).flatMap((name) => partOf(byName.get(name)))
+    ])
+    const entry = { preset, index, shape, icons }
     const root = shape?.repo?.common
     if (root) {
       const key = rootKey(root, windows)

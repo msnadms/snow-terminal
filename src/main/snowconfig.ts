@@ -62,6 +62,10 @@ export interface SnowconfigResult {
   error: string | null
 }
 
+export interface StartupCommandResult extends SnowconfigResult {
+  moved?: boolean
+}
+
 const defaultConfig: SnowConfig = {
   presets: [{ name: 'home', cwd: '~', default: true }]
 }
@@ -807,15 +811,21 @@ export function registerSnowconfigHandlers(): void {
   )
   ipcMain.handle(
     'snowconfig:setStartupCommand',
-    (_e, presetIndex: number, command: string): SnowconfigResult =>
-      mutateConfig((cfg) => {
+    (_e, presetIndex: number, name: string, cwd: string, command: string): StartupCommandResult => {
+      let moved = false
+      const result = mutateConfig((cfg) => {
         const preset = cfg.presets[presetIndex]
-        if (!preset) return false
+        if (!preset || preset.name !== name || !samePath(expandHome(preset.cwd), cwd)) {
+          moved = true
+          return false
+        }
         const trimmed = String(command ?? '').trim()
         if (trimmed) preset.startupCommand = trimmed
         else delete preset.startupCommand
         return true
       })
+      return moved && !result.error ? { ...result, moved: true } : result
+    }
   )
   ipcMain.handle('snowconfig:setTheme', (_e, theme: string): SnowconfigResult =>
     setActiveTheme(String(theme ?? '').trim())

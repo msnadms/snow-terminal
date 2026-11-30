@@ -59,6 +59,28 @@ describe('groupPresets', () => {
     expect(groupPresets(cased, caseShapes, true).map((g) => g.key)).toEqual(['/src/app'])
   })
 
+  it('merges the project kinds of a preset and its splits', () => {
+    const split = [
+      preset('api', '/r/api', { splits: ['go', 'web', 'gone'] }),
+      preset('go', '/p', { hidden: true }),
+      preset('web', '/r/web')
+    ]
+    const [entry] = groupPresets(split, shapes, false)[0].entries
+    expect(entry.icons.map((icon) => [icon.label, icon.repos])).toEqual([
+      ['React', ['api', 'web']],
+      ['Go', ['a']]
+    ])
+  })
+
+  it('leaves plain-folder splits out of the icons', () => {
+    const split = [
+      preset('api', '/r/api', { splits: ['folder'] }),
+      preset('folder', '/notes', { hidden: true })
+    ]
+    const [entry] = groupPresets(split, shapes, false)[0].entries
+    expect(entry.icons.map((icon) => icon.label)).toEqual(['React'])
+  })
+
   it('treats presets still loading as folders', () => {
     const groups = groupPresets([preset('api', '/r/api')], {}, false)
     expect(groups.map((g) => g.kind)).toEqual(['other'])

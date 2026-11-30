@@ -501,21 +501,6 @@
   font-size: 9px;
 }
 
-.home-preset-edit {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 6px;
-  padding: 8px;
-}
-
-.home-preset-edit-input {
-  flex: 0 0 auto;
-  height: 24px;
-}
-
 .home-preset-default {
   position: absolute;
   top: 5px;

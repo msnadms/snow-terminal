@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 
 interface GitDialogProps {
-  title: React.ReactNode
+  title?: React.ReactNode
   detail?: string
   body?: React.ReactNode
   dismissOnEnter?: boolean
@@ -38,7 +38,7 @@ function GitDialog({
   return (
     <div className="git-dialog-backdrop" onPointerDown={onDismiss}>
       <div className="git-dialog" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="git-dialog-title">{title}</div>
+        {title && <div className="git-dialog-title">{title}</div>}
         {detail && <pre className="git-dialog-detail">{detail}</pre>}
         {body}
         <div ref={actionsRef} className="git-dialog-actions">

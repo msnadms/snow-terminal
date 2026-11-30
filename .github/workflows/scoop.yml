@@ -3,6 +3,14 @@ name: Update scoop bucket
 on:
   release:
     types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      SCOOP_BUCKET_TOKEN:
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -11,13 +19,17 @@ on:
 
 jobs:
   scoop:
-    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    concurrency:
+      group: scoop-bucket
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - name: Resolve release
         id: rel
+        env:
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
-          TAG="${{ github.event.release.tag_name || inputs.tag }}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
@@ -26,7 +38,23 @@ jobs:
           repository: msnadms/scoop-snow
           token: ${{ secrets.SCOOP_BUCKET_TOKEN }}
 
+      - name: Skip older versions
+        id: order
+        env:
+          VERSION: ${{ steps.rel.outputs.version }}
+        run: |
+          CURRENT="$(jq -r '.version // ""' bucket/snow.json)"
+          rank() { case "$1" in *-*) echo "${1%%-*}.0~${1#*-}" ;; *) echo "$1.1" ;; esac; }
+          NEWEST="$(printf '%s\n%s\n' "$(rank "$CURRENT")" "$(rank "$VERSION")" | sort -V | tail -n1)"
+          if [ -n "$CURRENT" ] && [ "$CURRENT" != "$VERSION" ] && [ "$NEWEST" = "$(rank "$CURRENT")" ]; then
+            echo "bucket already has $CURRENT, newer than $VERSION"
+            echo "newer=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "newer=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Hash release asset
+        if: steps.order.outputs.newer == 'true'
         id: hash
         env:
           TAG: ${{ steps.rel.outputs.tag }}
@@ -39,6 +67,7 @@ jobs:
           rm snow.zip
 
       - name: Update manifest
+        if: steps.order.outputs.newer == 'true'
         env:
           VERSION: ${{ steps.rel.outputs.version }}
           URL: ${{ steps.hash.outputs.url }}
@@ -53,6 +82,7 @@ jobs:
           mv bucket/snow.json.tmp bucket/snow.json
 
       - name: Commit
+        if: steps.order.outputs.newer == 'true'
         env:
           VERSION: ${{ steps.rel.outputs.version }}
         run: |

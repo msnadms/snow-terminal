@@ -74,18 +74,25 @@ export interface ChildIcon {
   repos: string[]
 }
 
-export function childIcons(children: ProjectRepo[]): ChildIcon[] {
-  const byKind = new Map<ProjectKind | null, ChildIcon>()
-  for (const child of children) {
-    const existing = byKind.get(child.kind)
-    if (existing) existing.repos.push(child.name)
-    else {
-      byKind.set(child.kind, {
-        icon: projectIcon(child.kind, true),
-        label: projectLabel(child.kind, true),
-        repos: [child.name]
-      })
-    }
+export interface IconPart {
+  name: string
+  shape: ProjectShape
+  primary: boolean
+}
+
+export function presetIcons(parts: IconPart[]): ChildIcon[] {
+  const byLabel = new Map<string, ChildIcon>()
+  const add = (kind: ProjectKind | null, repo: boolean, name: string): void => {
+    const label = projectLabel(kind, repo)
+    const existing = byLabel.get(label)
+    if (existing) {
+      if (!existing.repos.includes(name)) existing.repos.push(name)
+    } else byLabel.set(label, { icon: projectIcon(kind, repo), label, repos: [name] })
   }
-  return [...byKind.values()]
+  for (const { name, shape, primary } of parts) {
+    if (shape.children.length > 0) {
+      for (const child of shape.children) add(child.kind, true, child.name)
+    } else if (primary || shape.kind || shape.repo) add(shape.kind, !!shape.repo, name)
+  }
+  return [...byLabel.values()]
 }

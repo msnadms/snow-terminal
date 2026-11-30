@@ -881,6 +881,7 @@ function App(): React.JSX.Element {
                   theme={themeName ?? 'theme'}
                   error={presetsError}
                   hooksPrompted={hooksPrompted}
+                  startupCommand={startupCommand}
                   onOpenPreset={addSession}
                 />
               </PaneBoundary>

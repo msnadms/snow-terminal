@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { basename } from '../format'
 import type { PresetGroup } from '../presetGroups'
-import { childIcons, projectIcon, projectLabel, type ProjectShape } from '../projectIcons'
+import { projectIcon, projectLabel, type ChildIcon, type ProjectShape } from '../projectIcons'
 import { repoColor } from '../repoColor'
 import { useGitColors } from '../useGitColors'
 import type { Preset } from '../useSnowconfig'
@@ -9,6 +9,7 @@ import AddPresetDialog from './AddPresetDialog'
 import ContextMenu from './ContextMenu'
 import HooksPrompt from './HooksPrompt'
 import SnowFall from './SnowFall'
+import StartupCommandDialog from './StartupCommandDialog'
 import ThemeSelect from './ThemeSelect'
 import WorktreeSetupDialog from './WorktreeSetupDialog'
 
@@ -20,6 +21,7 @@ interface HomePageProps {
   theme: string
   error: string | null
   hooksPrompted: boolean
+  startupCommand: string | null
   onOpenPreset: (preset: Preset) => void
 }
 
@@ -47,10 +49,15 @@ function groupTitle(group: PresetGroup): string {
   return 'Folders'
 }
 
-function PresetIcon({ shape }: { shape: ProjectShape | undefined }): React.JSX.Element {
+function PresetIcon({
+  shape,
+  icons
+}: {
+  shape: ProjectShape | undefined
+  icons: ChildIcon[]
+}): React.JSX.Element {
   if (!shape) return <span className="home-preset-icon" />
-  if (shape.children.length > 0) {
-    const icons = childIcons(shape.children)
+  if (shape.children.length > 0 || icons.length > 1) {
     const overflow = icons.length > maxChildIcons
     const shown = overflow ? icons.slice(0, maxChildIcons - 1) : icons
     const cells = shown.length + (overflow ? 1 : 0)
@@ -96,13 +103,13 @@ function HomePage({
   theme,
   error,
   hooksPrompted,
+  startupCommand,
   onOpenPreset
 }: HomePageProps): React.JSX.Element {
   const [menu, setMenu] = useState<{ index: number; x: number; y: number } | null>(null)
-  const [edit, setEdit] = useState<{ index: number; value: string } | null>(null)
+  const [editing, setEditing] = useState<{ index: number; preset: Preset } | null>(null)
   const [setup, setSetup] = useState<Preset | null>(null)
   const [adding, setAdding] = useState(false)
-  const editRef = useRef<HTMLInputElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const [fit, setFit] = useState(maxGridColumns)
 
@@ -139,20 +146,13 @@ function HomePage({
 
   const startEdit = (index: number): void => {
     setMenu(null)
-    setEdit({ index, value: presets[index]?.startupCommand ?? '' })
-    requestAnimationFrame(() => editRef.current?.focus())
+    const preset = presets[index]
+    if (preset) setEditing({ index, preset })
   }
 
   const openSetup = (index: number): void => {
     setMenu(null)
     setSetup(presets[index] ?? null)
-  }
-
-  const commitEdit = (e: React.FormEvent): void => {
-    e.preventDefault()
-    if (!edit) return
-    window.api.snowconfig.setStartupCommand(edit.index, edit.value.trim())
-    setEdit(null)
   }
 
   const lanes = useGitColors()?.lanes
@@ -194,7 +194,7 @@ function HomePage({
           <span className="home-group-name">{groupTitle(group)}</span>
         </div>
         <div className="home-group-cards">
-          {group.entries.map(({ preset, index: i, shape }) => (
+          {group.entries.map(({ preset, index: i, shape, icons }) => (
             <div
               key={i}
               className="home-preset"
@@ -204,44 +204,25 @@ function HomePage({
                 setMenu({ index: i, x: e.clientX, y: e.clientY })
               }}
             >
-              {edit?.index === i ? (
-                <form className="home-preset-edit" onSubmit={commitEdit}>
-                  <input
-                    ref={editRef}
-                    className="home-add-input home-preset-edit-input"
-                    placeholder="startup command"
-                    title="Blank clears the startup command"
-                    value={edit.value}
-                    onChange={(e) => setEdit({ index: i, value: e.target.value })}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') setEdit(null)
-                    }}
-                  />
-                  <button className="home-add-button" type="submit">
-                    Save
-                  </button>
-                </form>
-              ) : (
-                <button
-                  className="home-preset-open"
-                  onClick={() => onOpenPreset(preset)}
-                  title={preset.cwd}
-                >
-                  <PresetIcon shape={shape} />
-                  <span className="home-preset-name">{preset.name}</span>
-                  <span className="home-preset-cwd">
-                    {basename(preset.cwd)}
-                    {preset.splits && preset.splits.length > 0 && (
-                      <span
-                        className="home-preset-splits"
-                        title={`Opens as splits: ${preset.splits.join(', ')}`}
-                      >
-                        {`+${preset.splits.length}`}
-                      </span>
-                    )}
-                  </span>
-                </button>
-              )}
+              <button
+                className="home-preset-open"
+                onClick={() => onOpenPreset(preset)}
+                title={preset.cwd}
+              >
+                <PresetIcon shape={shape} icons={icons} />
+                <span className="home-preset-name">{preset.name}</span>
+                <span className="home-preset-cwd">
+                  {basename(preset.cwd)}
+                  {preset.splits && preset.splits.length > 0 && (
+                    <span
+                      className="home-preset-splits"
+                      title={`Opens as splits: ${preset.splits.join(', ')}`}
+                    >
+                      {`+${preset.splits.length}`}
+                    </span>
+                  )}
+                </span>
+              </button>
               <button
                 type="button"
                 className={`home-preset-default${preset.default ? ' home-preset-default-on' : ''}`}
@@ -264,7 +245,12 @@ function HomePage({
     (max, group) => Math.max(max, Math.min(group.entries.length, groupColumns)),
     1
   )
-  const span = Math.min(Math.max(widest, Math.ceil(Math.sqrt(cards * 2))), maxGridColumns, fit)
+  const span = Math.min(
+    Math.max(widest, Math.ceil(Math.sqrt(cards * 2))),
+    cards,
+    maxGridColumns,
+    fit
+  )
 
   return (
     <div className="home-page" style={{ display: active ? 'flex' : 'none' }}>
@@ -275,7 +261,7 @@ function HomePage({
         onClick={() => window.api.snowconfig.openConfigDir()}
         title="Open ~/.config/snow"
       >
-        <span className="home-config-icon">{''}</span>
+        <span className="home-config-icon">{'\u{f07b}'}</span>
         <span>config</span>
       </button>
       <div className="home-content" ref={contentRef}>
@@ -336,6 +322,15 @@ function HomePage({
       )}
       {adding && (
         <AddPresetDialog presets={presets} error={error} onDismiss={() => setAdding(false)} />
+      )}
+      {editing && (
+        <StartupCommandDialog
+          preset={editing.preset}
+          index={editing.index}
+          fallback={startupCommand ?? 'claude'}
+          error={error}
+          onDismiss={() => setEditing(null)}
+        />
       )}
       {setup && (
         <WorktreeSetupDialog

@@ -31,7 +31,13 @@ import type { DirListing, SearchResult } from '../main/files'
 import type { CodeSearchResult } from '../main/codeSearch'
 import type { Editor, EditorAvailability } from '../main/editors'
 import type { ProjectShape } from '../main/projects'
-import type { SnowconfigResult, Layout, Preset, WorktreeSetupEdit } from '../main/snowconfig'
+import type {
+  SnowconfigResult,
+  StartupCommandResult,
+  Layout,
+  Preset,
+  WorktreeSetupEdit
+} from '../main/snowconfig'
 import type { WorktreeSetupSaved, WorktreeSetupState } from '../main/worktreeSetup'
 
 function idDispatcher<P extends { id: number }>(
@@ -309,8 +315,13 @@ const snowconfig = {
     ipcRenderer.invoke('snowconfig:addCommand', presetIndex, command),
   removeCommand: (presetIndex: number, index: number): Promise<SnowconfigResult> =>
     ipcRenderer.invoke('snowconfig:removeCommand', presetIndex, index),
-  setStartupCommand: (presetIndex: number, command: string): Promise<SnowconfigResult> =>
-    ipcRenderer.invoke('snowconfig:setStartupCommand', presetIndex, command),
+  setStartupCommand: (
+    presetIndex: number,
+    name: string,
+    cwd: string,
+    command: string
+  ): Promise<StartupCommandResult> =>
+    ipcRenderer.invoke('snowconfig:setStartupCommand', presetIndex, name, cwd, command),
   addSplit: (presetIndex: number, name: string): Promise<SnowconfigResult> =>
     ipcRenderer.invoke('snowconfig:addSplit', presetIndex, name),
   removeSplit: (presetIndex: number): Promise<SnowconfigResult> =>
