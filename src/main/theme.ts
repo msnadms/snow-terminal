@@ -1,7 +1,7 @@
 import { ipcMain, BrowserWindow } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import { configDir } from './config'
+import { configDir, stampGate } from './config'
 import { activeThemeName } from './snowconfig'
 import { log } from './log'
 
@@ -266,12 +266,26 @@ let watcher: fs.FSWatcher | null = null
 let timer: NodeJS.Timeout | null = null
 
 function watchTheme(): void {
+  const dir = themesDir()
+  let names: string[] = []
   try {
-    const fsWatcher = fs.watch(themesDir(), (_event, filename) => {
+    names = fs.readdirSync(dir).filter((name) => name.endsWith('.json'))
+  } catch {
+    names = []
+  }
+  const changed = stampGate(names.map((name) => path.join(dir, name)))
+  const pending = new Set<string | null>()
+  try {
+    const fsWatcher = fs.watch(dir, (_event, filename) => {
       if (filename && !filename.endsWith('.json')) return
+      pending.add(filename ? path.join(dir, filename) : null)
       if (timer) clearTimeout(timer)
       timer = setTimeout(() => {
         timer = null
+        const files = [...pending]
+        pending.clear()
+        const moved = files.filter((file) => file === null || changed(file))
+        if (moved.length === 0) return
         const result = readTheme()
         log(result.error ? 'error' : 'info', 'theme', 'reloaded', {
           path: result.path,

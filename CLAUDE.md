@@ -50,7 +50,13 @@ Shared result types live in `gitTypes.ts` (what preload imports). The rest is la
 imports upward:
 
 - `gitCore.ts` — `gitFor`, error helpers, `worktreeRoot`/`mainWorktreeRoot`/`worktreeMap`,
-  `remoteName`, `defaultBranch`.
+  `remoteName`, `defaultBranch`, `repoKey` (the `withRepoLock` key). A non-refreshing
+  `defaultBranch` is cached per cwd (shared in-flight, 30 s backstop TTL), tagged with its `repoKey`,
+  and dropped **for that repo only** by `forgetDefaultBranches(root)` whenever a `git:watch` sees
+  `config`/`HEAD`/`packed-refs`/`refs/remotes` move (a linked worktree also watches the common
+  `.git`'s `config`/`packed-refs`), that repo's `withRepoLock` settles, or a refreshing call fetches —
+  it costs ~6 sequential git spawns and every `git:changed` asks for it twice. An entry whose key has
+  not resolved yet is dropped by any forget.
 - `watchRegistry.ts` — the refcounted `WatcherRegistry` and its two instances; `repoLock.ts` —
   `withRepoLock`, which notifies `contentWatchers` on unlock.
 - `gitWatch.ts` — discovery plus `git:watch` / `git:watchRepos` / `git:discover` / `git:mainRoot`.
@@ -262,7 +268,10 @@ its number. Clicking opens the pull request in a browser tab.
 All config lives in `~/.config/snow/` (`$XDG_CONFIG_HOME/snow/` when set); `configDir()` in
 `src/main/config.ts` is the single resolver. Each config module shares the same lifecycle: default
 written with `flag: 'wx'` on first launch, `fs.watch` on the directory filtered by basename,
-broadcasting a `*:changed` event. Only the watcher broadcasts — write handlers mutate and let the
+broadcasting a `*:changed` event — but only when the file's `mtime:size` stamp or its content hash
+actually moved (`stampGate`), since Windows reports a last-access update as a change and merely reading
+a config file would otherwise re-broadcast it and refresh every git surface. The hash is what catches a
+same-size edit inside one mtime tick (FAT's 2 s, HFS+'s 1 s, SMB). Only the watcher broadcasts — write handlers mutate and let the
 debounced event notify every window. `config.ts` provides `writeDefaultConfig`, `watchConfigFile`,
 `broadcast`, `samePath`, `collapseHome`, `expandHome`.
 

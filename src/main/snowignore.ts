@@ -2,7 +2,7 @@ import { ipcMain, BrowserWindow } from 'electron'
 import fs from 'fs'
 import path from 'path'
 import ignore, { Ignore } from 'ignore'
-import { configDir, fileStamp } from './config'
+import { configDir, fileStamp, stampGate } from './config'
 import { log } from './log'
 
 export interface SnowignoreResult {
@@ -89,12 +89,14 @@ let timer: NodeJS.Timeout | null = null
 function watchSnowignore(): void {
   const file = snowignorePath()
   const name = path.basename(file)
+  const changed = stampGate([file])
   try {
     const fsWatcher = fs.watch(path.dirname(file), (_event, filename) => {
       if (filename && path.basename(filename) !== name) return
       if (timer) clearTimeout(timer)
       timer = setTimeout(() => {
         timer = null
+        if (!changed(file)) return
         cache = null
         const result = readSnowignore()
         log(result.error ? 'error' : 'info', 'snowignore', 'reloaded', {

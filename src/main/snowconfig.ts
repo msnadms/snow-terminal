@@ -4,7 +4,7 @@ import { promisify } from 'util'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { collapseHome, configDir, expandHome, fileStamp, samePath } from './config'
+import { collapseHome, configDir, expandHome, fileStamp, samePath, stampGate } from './config'
 import { log } from './log'
 
 const execFileAsync = promisify(execFile)
@@ -674,12 +674,14 @@ let timer: NodeJS.Timeout | null = null
 function watchSnowconfig(): void {
   const file = snowconfigPath()
   const name = path.basename(file)
+  const changed = stampGate([file])
   try {
     const fsWatcher = fs.watch(path.dirname(file), (_event, filename) => {
       if (filename && path.basename(filename) !== name) return
       if (timer) clearTimeout(timer)
       timer = setTimeout(() => {
         timer = null
+        if (!changed(file)) return
         const result = readSnowconfig()
         log(result.error ? 'error' : 'info', 'snowconfig', 'reloaded', {
           path: result.path,

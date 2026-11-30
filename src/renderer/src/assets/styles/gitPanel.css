@@ -312,19 +312,38 @@
   align-items: center;
 }
 
-@property --node-mix {
-  syntax: '<percentage>';
-  inherits: false;
-  initial-value: 0%;
+@keyframes git-node-wave-mid {
+  0% {
+    opacity: 0;
+    animation-timing-function: ease-in;
+  }
+  25% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+    animation-timing-function: ease-out;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 
-@keyframes git-node-wave {
-  0%,
-  100% {
-    --node-mix: 0%;
+@keyframes git-node-wave-bottom {
+  0% {
+    opacity: 0;
+  }
+  25% {
+    opacity: 0;
+    animation-timing-function: ease-out;
   }
   50% {
-    --node-mix: 100%;
+    opacity: 1;
+    animation-timing-function: ease-in;
+  }
+  75%,
+  100% {
+    opacity: 0;
   }
 }
 
@@ -333,26 +352,45 @@
   top: 50%;
   border-radius: 50%;
   transform: translate(-50%, -50%);
-  --node-color: color-mix(
-    in oklab,
-    var(--grad-top, #89dceb),
-    var(--grad-bottom, #3b82f6) var(--node-mix)
-  );
-  background: var(--node-color);
-  color: var(--node-color);
-  animation: git-node-wave 6s ease-in-out infinite;
+  background: var(--grad-top, #89dceb);
+  color: var(--grad-top, #89dceb);
   box-shadow: 0 0 0 2px var(--git-bg, #171c2b);
   cursor: pointer;
   z-index: 1;
 }
 
-.git-graph-flat .git-node {
-  animation: none;
+.git-node::before,
+.git-node::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  animation: 6s linear infinite;
+  animation-delay: inherit;
+  pointer-events: none;
+}
+
+.git-node::before {
+  color: color-mix(in oklab, var(--grad-top, #89dceb), var(--grad-bottom, #3b82f6));
+  animation-name: git-node-wave-mid;
+}
+
+.git-node::after {
+  color: var(--grad-bottom, #3b82f6);
+  animation-name: git-node-wave-bottom;
+}
+
+.git-graph-flat .git-node::before,
+.git-graph-flat .git-node::after {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .git-node {
-    animation: none;
+  .git-node::before,
+  .git-node::after {
+    display: none;
   }
 }
 

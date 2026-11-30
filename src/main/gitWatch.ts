@@ -3,7 +3,13 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { samePath } from './config'
-import { gitDir, mainWorktreeRoot, worktreeRoot } from './gitCore'
+import {
+  forgetDefaultBranches,
+  gitCommonDir,
+  gitDir,
+  mainWorktreeRoot,
+  worktreeRoot
+} from './gitCore'
 import type { GitRepo } from './gitTypes'
 import { contentWatchers, repoWatchers } from './watchRegistry'
 
@@ -15,6 +21,9 @@ interface DiscoveryState {
 const ignoredWorktreeEntry = /(^|[\\/])(\.git|node_modules)([\\/]|$)/
 const transientGitEntry = /\.lock$/
 const gitEntry = /^\.git([\\/]|$)/
+const defaultBranchFile = /^(config|HEAD|packed-refs)$/
+const sharedDefaultBranchFile = /^(config|packed-refs)$/
+const remoteRefEntry = /^remotes([\\/]|$)/
 const notifyQuietMs = 150
 const notifyMaxWaitMs = 1000
 const watchRetryMs = 500
@@ -233,7 +242,11 @@ export function registerWatchHandlers(): void {
     const handle = contentWatchers.begin(key, wcId)
     if (!handle) return
 
-    const [dir, common] = await Promise.all([gitDir(cwd), mainWorktreeRoot(cwd)])
+    const [dir, commonDir, common] = await Promise.all([
+      gitDir(cwd),
+      gitCommonDir(cwd),
+      mainWorktreeRoot(cwd)
+    ])
     if (!dir) {
       contentWatchers.bail(key, handle)
       return
@@ -262,10 +275,12 @@ export function registerWatchHandlers(): void {
     const watch = (
       target: string,
       recursive: boolean,
-      accept?: (filename: string | null) => boolean
+      accept?: (filename: string | null) => boolean,
+      movesDefault?: (filename: string | null) => boolean
     ): void => {
       const handler: fs.WatchListener<string> = (_event, filename) => {
         if (accept && !accept(filename)) return
+        if (movesDefault?.(filename)) forgetDefaultBranches(common)
         notify()
       }
       let stopped = false
@@ -305,12 +320,20 @@ export function registerWatchHandlers(): void {
     const notLockFile = (filename: string | null): boolean =>
       !filename || !transientGitEntry.test(filename)
 
-    watch(dir, false, notLockFile)
-    watch(path.join(dir, 'refs'), true, notLockFile)
+    const gitStateFile = (filename: string | null): boolean =>
+      !filename || defaultBranchFile.test(filename)
+    const sharedStateFile = (filename: string | null): boolean =>
+      !filename || sharedDefaultBranchFile.test(filename)
+    const remoteRef = (filename: string | null): boolean =>
+      !filename || remoteRefEntry.test(filename)
+
+    watch(dir, false, notLockFile, gitStateFile)
+    watch(path.join(dir, 'refs'), true, notLockFile, remoteRef)
     watch(path.join(dir, 'logs'), true, notLockFile)
-    if (common && !samePath(common, path.dirname(dir))) {
-      watch(path.join(common, '.git', 'refs'), true, notLockFile)
-      watch(path.join(common, '.git', 'logs'), true, notLockFile)
+    if (commonDir && !samePath(commonDir, dir)) {
+      watch(commonDir, false, sharedStateFile, sharedStateFile)
+      watch(path.join(commonDir, 'refs'), true, notLockFile, remoteRef)
+      watch(path.join(commonDir, 'logs'), true, notLockFile)
     }
 
     const worktree = await worktreeRoot(cwd)

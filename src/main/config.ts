@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import { BrowserWindow } from 'electron'
 import fs from 'fs'
 import os from 'os'
@@ -43,6 +44,29 @@ export function fileStamp(file: string): string {
   }
 }
 
+function contentHash(file: string): string {
+  try {
+    return createHash('sha1').update(fs.readFileSync(file)).digest('hex')
+  } catch {
+    return ''
+  }
+}
+
+export function stampGate(files: string[] = []): (file: string) => boolean {
+  const seen = new Map<string, { stamp: string; hash: string }>()
+  const look = (file: string): { stamp: string; hash: string } => {
+    const stamp = fileStamp(file)
+    return { stamp, hash: stamp ? contentHash(file) : '' }
+  }
+  for (const file of files) seen.set(file, look(file))
+  return (file) => {
+    const next = look(file)
+    const previous = seen.get(file)
+    seen.set(file, next)
+    return previous?.stamp !== next.stamp || previous.hash !== next.hash
+  }
+}
+
 export function writeDefaultConfig(file: string, contents: string): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -66,12 +90,15 @@ export function watchConfigFile(file: string, onChange: () => void): () => void 
     timer = null
   }
 
+  const changed = stampGate([file])
+
   try {
     const watcher = fs.watch(path.dirname(file), (_event, filename) => {
       if (filename && path.basename(filename) !== name) return
       stopTimer()
       timer = setTimeout(() => {
         timer = null
+        if (!changed(file)) return
         onChange()
       }, 120)
     })

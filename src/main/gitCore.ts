@@ -64,6 +64,16 @@ export async function gitDir(cwd?: string): Promise<string | null> {
   }
 }
 
+export async function gitCommonDir(cwd?: string): Promise<string | null> {
+  try {
+    const dir = (await gitFor(cwd).revparse(['--git-common-dir'])).trim()
+    if (!dir) return null
+    return path.isAbsolute(dir) ? dir : path.resolve(cwd || os.homedir(), dir)
+  } catch {
+    return null
+  }
+}
+
 export function strictlyInside(root: string, full: string): boolean {
   const relative = path.relative(root, full)
   return (
@@ -190,11 +200,78 @@ export async function remoteName(cwd?: string): Promise<string | null> {
   return remotes.includes('origin') ? 'origin' : remotes[0]
 }
 
-export async function defaultBranch(
+type DefaultBranch = { remote: string; branch: string } | null
+
+const defaultBranchTtlMs = 30_000
+const defaultBranches = new Map<
+  string,
+  { at: number; root: string | null; result: Promise<DefaultBranch> }
+>()
+
+export async function repoKey(cwd?: string): Promise<string> {
+  return (await mainWorktreeRoot(cwd)) ?? (await worktreeRoot(cwd)) ?? cwd ?? os.homedir()
+}
+
+export function forgetDefaultBranches(root?: string | null): void {
+  if (!root) {
+    defaultBranches.clear()
+    return
+  }
+  for (const [key, entry] of defaultBranches) {
+    if (!entry.root || samePath(entry.root, root)) defaultBranches.delete(key)
+  }
+}
+
+export function defaultBranch(
   cwd?: string,
   refresh = true,
   knownRemote?: string
-): Promise<{ remote: string; branch: string } | null> {
+): Promise<DefaultBranch> {
+  const prefix = `${cwd || os.homedir()}\u0000`
+  if (refresh) {
+    const root = repoKey(cwd)
+    const result = resolveDefaultBranch(cwd, true, knownRemote)
+    const forget = (): Promise<void> => {
+      for (const key of defaultBranches.keys()) {
+        if (key.startsWith(prefix)) defaultBranches.delete(key)
+      }
+      return root.then(forgetDefaultBranches, () => forgetDefaultBranches())
+    }
+    void result.then(forget, forget)
+    return result
+  }
+  const key = `${prefix}${knownRemote ?? ''}`
+  const now = Date.now()
+  const cached = defaultBranches.get(key)
+  if (cached && now - cached.at < defaultBranchTtlMs) return cached.result
+  for (const [stale, entry] of defaultBranches) {
+    if (now - entry.at >= defaultBranchTtlMs) defaultBranches.delete(stale)
+  }
+  const entry = {
+    at: Date.now(),
+    root: null as string | null,
+    result: resolveDefaultBranch(cwd, false, knownRemote)
+  }
+  defaultBranches.set(key, entry)
+  void repoKey(cwd).then((root) => {
+    entry.root = root
+  })
+  entry.result.then(
+    () => {
+      entry.at = Date.now()
+    },
+    () => {
+      if (defaultBranches.get(key) === entry) defaultBranches.delete(key)
+    }
+  )
+  return entry.result
+}
+
+async function resolveDefaultBranch(
+  cwd: string | undefined,
+  refresh: boolean,
+  knownRemote?: string
+): Promise<DefaultBranch> {
   const git = gitFor(cwd)
   const remote = knownRemote ?? (await remoteName(cwd))
   if (!remote) return null
