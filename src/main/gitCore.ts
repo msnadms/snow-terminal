@@ -7,8 +7,10 @@ import { expandHome, samePath } from './config'
 
 const gitByPath = new Map<string, SimpleGit>()
 
-export const gitOptions: Partial<SimpleGitOptions> =
-  process.platform === 'win32' ? { config: ['core.longpaths=true'] } : {}
+export const gitOptions: Partial<SimpleGitOptions> = {
+  allowEnvironment: ['GIT_OPTIONAL_LOCKS', 'GIT_INDEX_FILE'],
+  ...(process.platform === 'win32' ? { config: ['core.longpaths=true'] } : {})
+}
 
 export const objectId = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 
