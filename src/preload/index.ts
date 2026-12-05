@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron'
 import type {
   CommitIgnored,
   GitBlameResult,
+  GitBranchBase,
   GitBranches,
   GitCheckoutResult,
   GitCommitDetail,
@@ -10,6 +11,7 @@ import type {
   GitFileResult,
   GitLog,
   GitPullRequestResult,
+  GitRangeDiff,
   GitRepo,
   GitReviewDiff,
   GitStatus,
@@ -151,6 +153,10 @@ const git = {
   reviewDiff: (cwd?: string): Promise<GitReviewDiff> => ipcRenderer.invoke('git:reviewDiff', cwd),
   turnDiff: (cwd: string, base: string, end?: string): Promise<GitWorkingDiff | null> =>
     ipcRenderer.invoke('git:turnDiff', cwd, base, end),
+  rangeDiff: (cwd: string, base: string | null, head: string): Promise<GitRangeDiff> =>
+    ipcRenderer.invoke('git:rangeDiff', cwd, base, head),
+  branchBase: (cwd: string): Promise<GitBranchBase | null> =>
+    ipcRenderer.invoke('git:branchBase', cwd),
   status: (cwd?: string): Promise<GitStatus> => ipcRenderer.invoke('git:status', cwd),
   branches: (cwd?: string): Promise<GitBranches> => ipcRenderer.invoke('git:branches', cwd),
   defaultBranch: (cwd?: string): Promise<string | null> =>

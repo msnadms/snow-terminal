@@ -10,6 +10,7 @@ export interface CodeLinksListProps {
   links?: TabCodeLinks
   turn?: TabTurn
   onOpenLink?: (target: Omit<CodeLinkTarget, 'key'>) => void
+  onOpenLinkSplit?: (target: Omit<CodeLinkTarget, 'key'>) => void
   onOpenTurn?: () => void
 }
 
@@ -24,6 +25,7 @@ function CodeLinksList({
   links,
   turn,
   onOpenLink,
+  onOpenLinkSplit,
   onOpenTurn
 }: CodeLinksListProps): React.JSX.Element {
   if (!turn && (!links || links.items.length === 0))
@@ -60,6 +62,11 @@ function CodeLinksList({
             disabled={!onOpenLink}
             title={`${link.path}${lines}`}
             onClick={() => onOpenLink?.({ root: links.root, ...link })}
+            onContextMenu={(event) => {
+              if (!onOpenLinkSplit) return
+              event.preventDefault()
+              onOpenLinkSplit({ root: links.root, ...link })
+            }}
           >
             {unopened && <span className="code-link-unopened" aria-label="Not opened yet" />}
             {ambiguous.has(name) && <span className="code-link-dir">{dir}</span>}

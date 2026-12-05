@@ -20,6 +20,10 @@ next to the code they touch.
   beside your terminal, with `git blame` inline, syntax highlighting (run in a
   web worker over 22 grammars), and find-in-diff (`Ctrl+F`) via the native CSS
   Custom Highlight API.
+- **Commit range review** - Shift+click two dots on the commit graph to select
+  every commit between them, or Shift+click the branch name to select all of
+  the branch's commits since it left the default branch. **Review** opens them
+  as one combined diff, with the commit list above it.
 - **Workspaces** - register a branch as a workspace and snow _parks_ its
   uncommitted work in a dedicated git stash when you leave it and restores it
   when you return, so switching branches never loses in-progress changes.

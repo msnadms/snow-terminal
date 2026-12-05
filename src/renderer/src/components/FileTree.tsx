@@ -22,6 +22,7 @@ type Search = { root: string; query: string; result: SearchResult; nodes: Search
 export interface FileTreeProps {
   cwd?: string
   onOpenFile?: (target: { root: string; path: string }) => void
+  onOpenFileSplit?: (target: { root: string; path: string }) => void
 }
 
 const indentPx = 12
@@ -64,9 +65,19 @@ function moveFocus(container: HTMLElement | null, from: Element | null, delta: n
 function FileTreeRoot({
   hidden,
   root,
-  onOpenFile
+  onOpenFile,
+  onOpenFileSplit
 }: Omit<FileTreeProps, 'cwd'> & { hidden: boolean; root: string }): React.JSX.Element {
   const [listings, setListings] = useState<Record<string, Listing>>({})
+
+  const openSplit = (
+    event: React.MouseEvent,
+    target: { root: string; path: string } | null | undefined
+  ): void => {
+    if (!target || !onOpenFileSplit) return
+    event.preventDefault()
+    onOpenFileSplit(target)
+  }
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const expandedRef = useRef(expanded)
   const watchedRef = useRef<ReadonlySet<string>>(new Set())
@@ -233,6 +244,7 @@ function FileTreeRoot({
           disabled={!target || !onOpenFile}
           title={target ? path : `${path}\nNot inside a git repository`}
           onClick={() => target && onOpenFile?.(target)}
+          onContextMenu={(event) => openSplit(event, target)}
         >
           <span className="file-tree-chevron" />
           <FileGlyph name={entry.name} />
@@ -291,6 +303,7 @@ function FileTreeRoot({
           disabled={!target || !onOpenFile}
           title={target ? path : `${path}\nNot inside a git repository`}
           onClick={() => target && onOpenFile?.(target)}
+          onContextMenu={(event) => openSplit(event, target)}
         >
           <span className="file-tree-chevron" />
           <FileGlyph name={node.name} />

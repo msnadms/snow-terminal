@@ -105,7 +105,7 @@ function dispatch(e: KeyboardEvent): void {
   }
 }
 
-function useCaptureKeydown(handler: (e: KeyboardEvent) => boolean): void {
+export function useCaptureKeydown(handler: (e: KeyboardEvent) => boolean): void {
   const ref = useRef(handler)
   useEffect(() => {
     ref.current = handler

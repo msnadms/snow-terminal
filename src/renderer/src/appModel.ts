@@ -29,7 +29,7 @@ export type ShellTab = {
 
 export type Tab =
   | ShellTab
-  | { kind: 'commit'; id: number; cwd: string; hash: string }
+  | { kind: 'commit'; id: number; cwd: string; hash: string; range?: { base: string | null } }
   | {
       kind: 'diff'
       id: number
@@ -46,7 +46,9 @@ export type Tab =
       path: string
       treeCwd?: string
       line?: number
+      endLine?: number
       lineKey?: number
+      linksFrom?: number
     }
   | { kind: 'browser'; id: number; url: string }
 
@@ -178,7 +180,9 @@ export function tabLabels(
   const result: Record<number, string> = {}
   for (const tab of tabs) {
     if (tab.kind === 'commit') {
-      result[tab.id] = shortHash(tab.hash)
+      result[tab.id] = tab.range
+        ? `${tab.range.base ? shortHash(tab.range.base) : 'root'}..${shortHash(tab.hash)}`
+        : shortHash(tab.hash)
     } else if (tab.kind === 'diff') {
       result[tab.id] = tab.review
         ? `Review ${tab.review.index + 1}/${tab.review.targets.length}`
@@ -353,10 +357,16 @@ export type TabCodeLinks = Omit<CodeLinks, 'at'> & {
   opened: string[]
 }
 export type CodeLinkTarget = CodeLink & { root: string; key: number }
-export type FileLocation = { root: string; path: string; line?: number }
+export type FileLocation = {
+  root: string
+  path: string
+  line?: number
+  endLine?: number
+  linksFrom?: number
+}
 export type AgentTurn = NonNullable<AgentSession['turn']>
 export type TabTurn = AgentTurn & { sessionId: string; live: boolean }
-export type Overlay = CodeLinkTarget | { kind: 'turn'; key: number }
+export type Overlay = (CodeLinkTarget & { wholeFile?: boolean }) | { kind: 'turn'; key: number }
 export const panelViews = ['git', 'files', 'links', 'search'] as const
 export type PanelView = (typeof panelViews)[number]
 export type PanelSignals = Partial<Record<PanelView, string>>
@@ -429,6 +439,12 @@ export function mergeCodeLinks(
 
 export function codeLinkKey(root: string, link: CodeLink): string {
   return `${root}\n${link.path}:${link.line ?? ''}-${link.endLine ?? ''}`
+}
+
+export function linksSourceOf(tab: Tab | undefined): number | undefined {
+  if (tab?.kind === 'shell') return tab.id
+  if (tab?.kind === 'file') return tab.linksFrom
+  return undefined
 }
 
 export function markCodeLinkOpened(

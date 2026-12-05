@@ -337,6 +337,7 @@ function Session({
                       key={overlay.key}
                       active={active}
                       target={overlay}
+                      wholeFile={overlay.wholeFile}
                       onOpenCommit={onOpenCommit}
                       onClose={() => onCloseOverlay(id)}
                     />

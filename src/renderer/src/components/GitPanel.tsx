@@ -1,7 +1,9 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import DiscardDialog from './DiscardDialog'
 import FailureDialog from './FailureDialog'
-import { shortHash, type Failure } from '../format'
+import { failureOfError, shortHash, type Failure } from '../format'
+import { extendSelection, headOf, selectionRange, type RangeSelection } from '../gitRange'
+import { useCaptureKeydown } from '../keybinds'
 import { useGitAction } from '../useGitAction'
 import { fallbackLanes, useGitColors } from '../useGitColors'
 import { useLatestRun } from '../useLatestRun'
@@ -176,9 +178,11 @@ interface Tip {
 
 type OpenCommit = (cwd: string, hash: string) => void
 type OpenDiff = (cwd: string, branch: string, file?: string) => void
+type OpenRange = (cwd: string, base: string | null, head: string) => void
 
 interface RepoSectionProps {
   repo: GitRepo
+  hidden: boolean
   multi: boolean
   lanes: string[]
   gradients: boolean
@@ -186,17 +190,20 @@ interface RepoSectionProps {
   onOpenCommitSplit?: OpenCommit
   onOpenDiff?: OpenDiff
   onOpenDiffSplit?: (cwd: string) => void
+  onOpenRange?: OpenRange
 }
 
 function RepoSection({
   repo,
+  hidden,
   multi,
   lanes,
   gradients,
   onOpenCommit,
   onOpenCommitSplit,
   onOpenDiff,
-  onOpenDiffSplit
+  onOpenDiffSplit,
+  onOpenRange
 }: RepoSectionProps): React.JSX.Element {
   const [status, setStatus] = useState<GitStatus | null>(null)
   const [log, setLog] = useState<GitLog | null>(null)
@@ -207,7 +214,13 @@ function RepoSection({
   const [failure, setFailure] = useState<Failure | null>(null)
   const [discarding, setDiscarding] = useState<GitStatusFile | null>(null)
   const [headerEl, setHeaderEl] = useState<HTMLElement | null>(null)
+  const [selection, setSelection] = useState<RangeSelection | null>(null)
   const nameRef = useRef<HTMLSpanElement | null>(null)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const selectionRef = useRef(selection)
+  const selectionSeq = useRef(0)
+  const followedHead = useRef<string | null>(null)
+  const pendingPick = useRef(false)
   const fileAction = useGitAction({ onFailure: setFailure })
   const latestRun = useLatestRun()
   const cwd = repo.path
@@ -263,14 +276,105 @@ function RepoSection({
     return () => observer.disconnect()
   }, [headerEl, fitHeader])
 
+  useEffect(() => {
+    selectionRef.current = selection
+  })
+
+  const chooseSelection = useCallback((next: RangeSelection | null): void => {
+    selectionSeq.current++
+    setSelection(next)
+  }, [])
+
+  const branch = status?.current ?? null
+  const branchRef = useRef(branch)
+  const logRef = useRef(log)
+
+  useEffect(() => {
+    branchRef.current = branch
+    logRef.current = log
+  })
+
+  const selectBranch = useCallback(
+    async (quiet: boolean): Promise<void> => {
+      const seq = ++selectionSeq.current
+      if (!quiet) followedHead.current = null
+      try {
+        const found = await window.api.git.branchBase(cwd)
+        if (seq !== selectionSeq.current) return
+        if (quiet && selectionRef.current?.kind !== 'branch') return
+        const branch = branchRef.current
+        if (!found || found.base === found.head) {
+          if (quiet) chooseSelection(null)
+          else
+            setFailure({
+              title: 'Nothing to select',
+              detail: found
+                ? `${branch ?? 'HEAD'} has no commits that are not on the default branch.`
+                : `${branch ?? 'HEAD'} has no commits yet.`
+            })
+          return
+        }
+        const { base, head } = found
+        if (!logRef.current?.commits.some((c) => c.hash === head)) {
+          if (!quiet) onOpenRange?.(cwd, base, head)
+          return
+        }
+        if (!quiet) {
+          setShowFiles(false)
+          setExpanded(true)
+        }
+        chooseSelection({ kind: 'branch', branch, base, head })
+      } catch (error) {
+        if (seq !== selectionSeq.current) return
+        if (quiet) chooseSelection(null)
+        else setFailure(failureOfError(error))
+      }
+    },
+    [cwd, onOpenRange, chooseSelection]
+  )
+
+  useEffect(() => {
+    if (!status || !log || !pendingPick.current) return
+    pendingPick.current = false
+    selectBranch(false)
+  }, [status, log, selectBranch])
+
+  const head = useMemo(() => headOf(log?.commits ?? []), [log])
+
+  useEffect(() => {
+    if (selection?.kind !== 'branch' || selection.branch !== branch || !head) return
+    if (head === selection.head) {
+      followedHead.current = null
+      return
+    }
+    if (followedHead.current === head) return
+    followedHead.current = head
+    selectBranch(true)
+  }, [head, branch, selection, selectBranch])
+
   const edges = useMemo(() => (log ? buildEdges(log.commits, lanes) : []), [log, lanes])
   const labels = useMemo(() => fileLabels((status?.files ?? []).map((f) => f.path)), [status])
+  const switched = selection?.kind === 'branch' && status !== null && selection.branch !== branch
+  const following =
+    selection?.kind === 'branch' && !switched && head !== null && head !== selection.head
+  const range = useMemo(() => selectionRange(log?.commits ?? [], selection), [log, selection])
+  if (selection && log && (switched || (!range && !following))) setSelection(null)
+
+  useCaptureKeydown((event) => {
+    if (hidden || !selection || event.key !== 'Escape' || event.defaultPrevented) return false
+    const focused = document.activeElement
+    if (!focused || !rootRef.current?.contains(focused)) return false
+    if (focused.closest('.git-dialog, input, textarea')) return false
+    chooseSelection(null)
+    event.preventDefault()
+    event.stopPropagation()
+    return true
+  })
 
   if (error) {
     return <div className="git-empty">{error}</div>
   }
 
-  const branch = status?.current ?? null
   const changed = status?.stageable ?? 0
   const snowignored = (status?.changed ?? 0) - changed
   const files = status?.files ?? []
@@ -293,12 +397,30 @@ function RepoSection({
   const linkClass = multi ? 'git-repo-name' : 'git-branch'
   const diffTitle = `${branch ?? 'HEAD'}\nClick to view uncommitted changes${
     onOpenDiffSplit ? '\nRight-click to open in a split' : ''
-  }`
+  }${onOpenRange ? "\nShift+click to select this branch's commits" : ''}`
 
   const openWorkingDiff = (event: React.MouseEvent): void => {
     event.stopPropagation()
     setTip(null)
+    if (event.shiftKey && onOpenRange) {
+      rootRef.current?.focus({ preventScroll: true })
+      if (status && log) selectBranch(false)
+      else pendingPick.current = true
+      return
+    }
     onOpenDiff?.(cwd, branch ?? 'HEAD')
+  }
+
+  const pickCommit = (hash: string): void => {
+    setTip(null)
+    rootRef.current?.focus({ preventScroll: true })
+    chooseSelection(extendSelection(selection, hash))
+  }
+
+  const reviewRange = (): void => {
+    if (!range?.linear || !onOpenRange) return
+    onOpenRange(cwd, range.base, range.head)
+    chooseSelection(null)
   }
 
   const openWorkingDiffSplit = (event: React.MouseEvent): void => {
@@ -340,6 +462,9 @@ function RepoSection({
           ref={nameRef}
           className={`${linkClass} git-header-link`}
           title={diffTitle}
+          onMouseDown={(ev) => {
+            if (ev.shiftKey) ev.preventDefault()
+          }}
           onClick={openWorkingDiff}
           onContextMenu={openWorkingDiffSplit}
         >
@@ -378,7 +503,7 @@ function RepoSection({
   )
 
   return (
-    <div className={open ? 'git-repo git-repo-open' : 'git-repo'}>
+    <div ref={rootRef} tabIndex={-1} className={open ? 'git-repo git-repo-open' : 'git-repo'}>
       {multi ? (
         <button
           ref={setHeaderEl}
@@ -484,7 +609,11 @@ function RepoSection({
             </svg>
 
             {commits.map((c) => (
-              <div key={c.hash} className="git-row" style={{ height: ROW }}>
+              <div
+                key={c.hash}
+                className={range?.included.has(c.hash) ? 'git-row git-row-selected' : 'git-row'}
+                style={{ height: ROW }}
+              >
                 <span
                   className="git-node"
                   style={
@@ -504,7 +633,13 @@ function RepoSection({
                     setTip({ commit: c, x: r.right + 8, y: r.top })
                   }}
                   onMouseLeave={() => setTip(null)}
-                  onClick={() => onOpenCommit?.(cwd, c.hash)}
+                  onMouseDown={(ev) => {
+                    if (ev.shiftKey) ev.preventDefault()
+                  }}
+                  onClick={(ev) => {
+                    if (ev.shiftKey && onOpenRange) pickCommit(c.hash)
+                    else onOpenCommit?.(cwd, c.hash)
+                  }}
                   onContextMenu={(ev) => {
                     if (!onOpenCommitSplit) return
                     ev.preventDefault()
@@ -525,6 +660,38 @@ function RepoSection({
               </div>
             ))}
           </div>
+          {range && (
+            <div className="git-range-bar">
+              <span className="git-range-label">
+                {range.linear
+                  ? `${range.included.size}${range.partial ? '+' : ''} commit${
+                      range.included.size === 1 && !range.partial ? '' : 's'
+                    }`
+                  : 'Not one line of history'}
+              </span>
+              <button
+                type="button"
+                className="git-range-button git-range-review"
+                disabled={!range.linear}
+                title={
+                  range.linear
+                    ? `Review ${range.base ? shortHash(range.base) : 'the root'}..${shortHash(range.head)}`
+                    : 'Pick two commits where one is an ancestor of the other'
+                }
+                onClick={reviewRange}
+              >
+                Review
+              </button>
+              <button
+                type="button"
+                className="git-range-button"
+                title="Clear the selection (Esc)"
+                onClick={() => chooseSelection(null)}
+              >
+                Clear
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -535,6 +702,7 @@ function RepoSection({
             <span className="git-hash">{shortHash(tip.commit.hash)}</span>
             <span>{tip.commit.author}</span>
           </div>
+          {onOpenRange && <div className="git-tooltip-hint">Shift+click to select a range</div>}
         </div>
       )}
 
@@ -557,6 +725,7 @@ export interface GitViewProps {
   onOpenCommitSplit?: OpenCommit
   onOpenDiff?: OpenDiff
   onOpenDiffSplit?: (cwd: string) => void
+  onOpenRange?: OpenRange
 }
 
 function GitView({
@@ -585,6 +754,7 @@ interface RepoGroupsProps {
   onOpenCommitSplit?: OpenCommit
   onOpenDiff?: OpenDiff
   onOpenDiffSplit?: (cwd: string) => void
+  onOpenRange?: OpenRange
 }
 
 function RepoGroups({
@@ -595,7 +765,8 @@ function RepoGroups({
   onOpenCommit,
   onOpenCommitSplit,
   onOpenDiff,
-  onOpenDiffSplit
+  onOpenDiffSplit,
+  onOpenRange
 }: RepoGroupsProps): React.JSX.Element {
   const groups = Array.from(
     repos.reduce((byCommon, repo) => {
@@ -622,6 +793,7 @@ function RepoGroups({
           <RepoSection
             key={repo.path}
             repo={repo}
+            hidden={hidden}
             multi={repos.length > 1}
             lanes={lanes}
             gradients={gradients}
@@ -629,6 +801,7 @@ function RepoGroups({
             onOpenCommitSplit={onOpenCommitSplit}
             onOpenDiff={onOpenDiff}
             onOpenDiffSplit={onOpenDiffSplit}
+            onOpenRange={onOpenRange}
           />
         ))
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ActionBar from './components/ActionBar'
 import CommitView from './components/CommitView'
+import RangeView from './components/RangeView'
 import FileTab from './components/FileTab'
 import SidePanel from './components/SidePanel'
 import Session from './components/Session'
@@ -42,6 +43,7 @@ import {
   choosePanel,
   moveTab,
   markCodeLinkOpened,
+  linksSourceOf,
   codeLinkKey,
   moveTabGroup,
   openSessionsOf,
@@ -147,8 +149,9 @@ function App(): React.JSX.Element {
 
   const activeTab = tabs.find((t) => t.id === activeId)
   const panelKey = activeTab?.id ?? -1
-  const activeLinks = activeTab?.kind === 'shell' ? codeLinks[activeTab.id] : undefined
-  const activeTurn = activeTab?.kind === 'shell' ? turns[activeTab.id] : undefined
+  const linksTabId = linksSourceOf(activeTab)
+  const activeLinks = linksTabId === undefined ? undefined : codeLinks[linksTabId]
+  const activeTurn = linksTabId === undefined ? undefined : turns[linksTabId]
   const linksSignal = activeLinks?.signature
   const panelSignals = useMemo<PanelSignals>(() => ({ links: linksSignal }), [linksSignal])
   const panelView = panelViewFor(panelChoices[panelKey])
@@ -360,13 +363,27 @@ function App(): React.JSX.Element {
   const openCommit = useCallback(
     (cwd: string, hash: string): void => {
       const existing = tabsRef.current.find(
-        (t) => t.kind === 'commit' && t.cwd === cwd && t.hash === hash
+        (t) => t.kind === 'commit' && !t.range && t.cwd === cwd && t.hash === hash
       )
       if (existing) {
         setActiveId(existing.id)
         return
       }
       openTab({ kind: 'commit', id: nextIdRef.current++, cwd, hash })
+    },
+    [openTab]
+  )
+
+  const openRange = useCallback(
+    (cwd: string, base: string | null, head: string): void => {
+      const existing = tabsRef.current.find(
+        (t) => t.kind === 'commit' && t.range?.base === base && t.cwd === cwd && t.hash === head
+      )
+      if (existing) {
+        setActiveId(existing.id)
+        return
+      }
+      openTab({ kind: 'commit', id: nextIdRef.current++, cwd, hash: head, range: { base } })
     },
     [openTab]
   )
@@ -391,7 +408,7 @@ function App(): React.JSX.Element {
   )
 
   const openFile = useCallback(
-    ({ root, path, line }: FileLocation): void => {
+    ({ root, path, line, endLine, linksFrom }: FileLocation): void => {
       const existing = tabsRef.current.find(
         (t) => t.kind === 'file' && t.cwd === root && t.path === path
       )
@@ -399,7 +416,14 @@ function App(): React.JSX.Element {
         setTabs((prev) =>
           prev.map((t) =>
             t.id === existing.id && t.kind === 'file'
-              ? { ...t, treeCwd: filesCwd, line, lineKey: Date.now() }
+              ? {
+                  ...t,
+                  treeCwd: filesCwd,
+                  line,
+                  endLine,
+                  linksFrom,
+                  lineKey: Date.now()
+                }
               : t
           )
         )
@@ -412,7 +436,17 @@ function App(): React.JSX.Element {
       }
       const id = nextIdRef.current++
       setPanelChoices((prev) => ({ ...prev, [id]: { view: panelView, seen: {} } }))
-      openTab({ kind: 'file', id, cwd: root, path, treeCwd: filesCwd, line, lineKey: Date.now() })
+      openTab({
+        kind: 'file',
+        id,
+        cwd: root,
+        path,
+        treeCwd: filesCwd,
+        line,
+        endLine,
+        linksFrom,
+        lineKey: Date.now()
+      })
     },
     [openTab, filesCwd, panelView]
   )
@@ -592,11 +626,27 @@ function App(): React.JSX.Element {
     })
   }, [])
 
-  const openCodeLink = useCallback((target: Omit<CodeLinkTarget, 'key'>): void => {
+  const openCodeLinkSplit = useCallback((target: Omit<CodeLinkTarget, 'key'>): void => {
     const tab = tabsRef.current.find((t) => t.id === activeIdRef.current)
     if (!tab || tab.kind !== 'shell') return
     setOverlays((prev) => ({ ...prev, [tab.id]: { ...target, key: Date.now() } }))
     setCodeLinks((prev) => markCodeLinkOpened(prev, tab.id, codeLinkKey(target.root, target)))
+  }, [])
+
+  const openCodeLink = useCallback(
+    (target: Omit<CodeLinkTarget, 'key'>): void => {
+      const source = linksSourceOf(tabsRef.current.find((t) => t.id === activeIdRef.current))
+      if (source === undefined) return
+      setCodeLinks((prev) => markCodeLinkOpened(prev, source, codeLinkKey(target.root, target)))
+      openFile({ ...target, linksFrom: source })
+    },
+    [openFile]
+  )
+
+  const openFileSplit = useCallback(({ root, path }: { root: string; path: string }): void => {
+    const tab = tabsRef.current.find((t) => t.id === activeIdRef.current)
+    if (!tab || tab.kind !== 'shell') return
+    setOverlays((prev) => ({ ...prev, [tab.id]: { root, path, key: Date.now(), wholeFile: true } }))
   }, [])
 
   const openTurn = useCallback((): void => {
@@ -914,12 +964,22 @@ function App(): React.JSX.Element {
                 if (tab.kind === 'commit')
                   return (
                     <PaneBoundary key={tab.id} label="Commit" active={active}>
-                      <CommitView
-                        active={active}
-                        cwd={tab.cwd}
-                        hash={tab.hash}
-                        onOpenCommit={openCommit}
-                      />
+                      {tab.range ? (
+                        <RangeView
+                          active={active}
+                          cwd={tab.cwd}
+                          base={tab.range.base}
+                          head={tab.hash}
+                          onOpenCommit={openCommit}
+                        />
+                      ) : (
+                        <CommitView
+                          active={active}
+                          cwd={tab.cwd}
+                          hash={tab.hash}
+                          onOpenCommit={openCommit}
+                        />
+                      )}
                     </PaneBoundary>
                   )
                 if (tab.kind === 'diff')
@@ -953,7 +1013,9 @@ function App(): React.JSX.Element {
                         root={tab.cwd}
                         path={tab.path}
                         line={tab.line}
+                        endLine={tab.endLine}
                         lineKey={tab.lineKey}
+                        link={tab.linksFrom !== undefined}
                         onOpenCommit={openCommit}
                       />
                     </PaneBoundary>
@@ -1035,9 +1097,14 @@ function App(): React.JSX.Element {
                 onOpenCommit: openCommit,
                 onOpenCommitSplit: activeTab?.kind === 'shell' ? openCommitSplit : undefined,
                 onOpenDiff: openDiff,
-                onOpenDiffSplit: activeTab?.kind === 'shell' ? openDiffSplit : undefined
+                onOpenDiffSplit: activeTab?.kind === 'shell' ? openDiffSplit : undefined,
+                onOpenRange: openRange
               }}
-              files={{ cwd: filesCwd, onOpenFile: openFile }}
+              files={{
+                cwd: filesCwd,
+                onOpenFile: openFile,
+                onOpenFileSplit: activeTab?.kind === 'shell' ? openFileSplit : undefined
+              }}
               search={{
                 search: codeSearch.search,
                 onOpen: openFile,
@@ -1045,8 +1112,9 @@ function App(): React.JSX.Element {
               }}
               links={{
                 links: activeLinks,
-                turn: activeTurn,
-                onOpenLink: activeTab?.kind === 'shell' ? openCodeLink : undefined,
+                turn: activeTab?.kind === 'shell' ? activeTurn : undefined,
+                onOpenLink: linksTabId === undefined ? undefined : openCodeLink,
+                onOpenLinkSplit: activeTab?.kind === 'shell' ? openCodeLinkSplit : undefined,
                 onOpenTurn: activeTab?.kind === 'shell' ? openTurn : undefined
               }}
             />

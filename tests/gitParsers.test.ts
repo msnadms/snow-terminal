@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { cleanCommitMessage, truncateDiffForPrompt } from '../src/main/commitMessage'
 import { parseWorktreeList } from '../src/main/gitCore'
-import { capPatch, layout, parseBlame, parseNumstat } from '../src/main/gitHistory'
+import {
+  capPatch,
+  layout,
+  parseBlame,
+  parseNumstat,
+  parseRangeCommits
+} from '../src/main/gitHistory'
 import { parseConflictedNames } from '../src/main/mergeCheck'
 import { collidingUntracked, newestStash, parseStashList } from '../src/main/park'
 
@@ -20,6 +26,22 @@ describe('parseNumstat', () => {
       { path: 'image.png', oldPath: null, additions: 0, deletions: 0, binary: true },
       { path: 'new/name.ts', oldPath: 'old/name.ts', additions: 2, deletions: 0, binary: false }
     ])
+  })
+})
+
+describe('parseRangeCommits', () => {
+  it('reads records across newlines and keeps separators in subjects out of the split', () => {
+    const a = 'a'.repeat(40)
+    const b = 'b'.repeat(40)
+    const raw = `${a}\x1fAda\x1fFix: a\tb\x1e\n${b}\x1fBo\x1fAdd thing\x1e\n`
+    expect(parseRangeCommits(raw)).toEqual([
+      { hash: a, author: 'Ada', subject: 'Fix: a\tb' },
+      { hash: b, author: 'Bo', subject: 'Add thing' }
+    ])
+  })
+
+  it('drops records that do not start with an object id', () => {
+    expect(parseRangeCommits('warning: something\x1fx\x1fy\x1e\n')).toEqual([])
   })
 })
 

@@ -29,12 +29,17 @@ const steps: Step[] = [
   },
   {
     title: 'Working tree diff',
-    body: 'Click the branch name to review every uncommitted change together as one diff. Right-click it to open that diff in a split beside the current session instead of a new tab.',
+    body: "Click the branch name to review every uncommitted change together as one diff. Right-click it to open that diff in a split beside the current session instead of a new tab. Shift+click it to select all of this branch's commits for review.",
     selectors: ['.git-header-link', '.git-branch']
   },
   {
     title: 'Commit diff',
     body: "Each dot on the graph is a commit. Click one to open that commit's full diff in a tab, or right-click to open it in a split beside the current session.",
+    selectors: ['.git-node', '.git-log']
+  },
+  {
+    title: 'Review a range',
+    body: 'Shift+click one dot, then Shift+click another, to select every commit between them. Review opens them as one combined diff; Clear or Esc drops the selection.',
     selectors: ['.git-node', '.git-log']
   },
   {

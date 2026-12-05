@@ -7,7 +7,9 @@ interface FileTabProps {
   root: string
   path: string
   line?: number
+  endLine?: number
   lineKey?: number
+  link?: boolean
   onOpenCommit: (cwd: string, hash: string) => void
 }
 
@@ -17,14 +19,18 @@ function FileTab({
   root,
   path,
   line,
+  endLine,
   lineKey,
+  link,
   onOpenCommit
 }: FileTabProps): React.JSX.Element {
   const target = useMemo(
-    () => ({ root, path, line, key: lineKey ?? id }),
-    [root, path, line, lineKey, id]
+    () => ({ root, path, line, endLine, key: lineKey ?? id }),
+    [root, path, line, endLine, lineKey, id]
   )
-  return <CodeLinkView active={active} target={target} onOpenCommit={onOpenCommit} wholeFile />
+  return (
+    <CodeLinkView active={active} target={target} onOpenCommit={onOpenCommit} wholeFile={!link} />
+  )
 }
 
 export default memo(FileTab)

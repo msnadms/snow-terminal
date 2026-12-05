@@ -68,6 +68,24 @@ export interface GitReviewDiff extends GitWorkingDiff {
   target: string
 }
 
+export interface GitRangeCommit {
+  hash: string
+  author: string
+  subject: string
+}
+
+export interface GitRangeDiff extends GitWorkingDiff {
+  head: string
+  commits: GitRangeCommit[]
+  moreCommits: boolean
+}
+
+export interface GitBranchBase {
+  target: string
+  base: string
+  head: string
+}
+
 export interface GitCommitResult {
   ok: boolean
   error?: string

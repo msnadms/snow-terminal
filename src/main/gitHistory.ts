@@ -1,16 +1,20 @@
+import { spawn } from 'child_process'
 import { ipcMain } from 'electron'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { simpleGit } from 'simple-git'
+import { simpleGit, type SimpleGit } from 'simple-git'
 import { defaultBranch, gitFor, gitOptions, objectId, worktreeRoot } from './gitCore'
 import type {
   GitBlame,
   GitBlameResult,
+  GitBranchBase,
   GitCommit,
   GitCommitDetail,
   GitCommitFile,
   GitLog,
+  GitRangeCommit,
+  GitRangeDiff,
   GitReviewDiff,
   GitWorkingDiff
 } from './gitTypes'
@@ -33,6 +37,12 @@ const maxSourceChars = 400_000
 const maxSnapshotBytes = 2 * 1024 * 1024
 
 const emptyTree = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
+const maxRangeCommits = 100
+
+const maxDiffFiles = 2000
+
+const patchTimeoutMs = 60_000
 
 let scratchIndexCount = 0
 
@@ -146,12 +156,152 @@ async function snapshotsPresent(cwd: string, ids: string[]): Promise<boolean> {
 
 async function snapshotDiff(cwd: string, base: string, end: string): Promise<GitWorkingDiff> {
   const range = ['diff', base, end, '-M']
-  const git = gitFor(cwd)
-  const [numstat, raw] = await Promise.all([
-    git.raw([...range, '--numstat', '-z']),
-    git.raw([...range, '--patch', '--no-color'])
+  const [numstat, patch] = await Promise.all([
+    gitFor(cwd).raw([...range, '--numstat', '-z']),
+    readPatch(cwd, [...range, '--patch', '--no-color'])
   ])
-  return { branch: null, base, files: parseNumstat(numstat), ...capPatch(raw) }
+  const files = parseNumstat(numstat)
+  if (files.length <= maxDiffFiles) return { branch: null, base, files, ...patch }
+  return {
+    branch: null,
+    base,
+    files: files.slice(0, maxDiffFiles),
+    patch: cutAfterFiles(patch.patch, maxDiffFiles),
+    truncated: true
+  }
+}
+
+function cutAfterFiles(patch: string, count: number): string {
+  let seen = 0
+  for (const match of patch.matchAll(/^diff --git /gm)) {
+    if (seen++ === count) return patch.slice(0, match.index)
+  }
+  return patch
+}
+
+function readPatch(
+  cwd: string,
+  args: string[],
+  limit = maxPatchChars
+): Promise<{ patch: string; truncated: boolean }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      'git',
+      process.platform === 'win32' ? ['-c', 'core.longpaths=true', ...args] : args,
+      {
+        cwd: cwd || os.homedir(),
+        windowsHide: true,
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+        stdio: ['ignore', 'pipe', 'pipe']
+      }
+    )
+    const chunks: Buffer[] = []
+    let size = 0
+    let full = false
+    let stderr = ''
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill()
+    }, patchTimeoutMs)
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (full) return
+      chunks.push(chunk)
+      size += chunk.length
+      if (size > limit) {
+        full = true
+        child.kill()
+      }
+    })
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderr.length < 4000) stderr += chunk.toString()
+    })
+    child.on('error', (err) => {
+      clearTimeout(timer)
+      reject(err)
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      const text = Buffer.concat(chunks).toString('utf8')
+      if (timedOut) reject(new Error(`git diff did not finish within ${patchTimeoutMs / 1000} s`))
+      else if (full) resolve({ patch: cutAtFile(text.slice(0, limit)), truncated: true })
+      else if (code === 0) resolve(capPatch(text, limit))
+      else reject(new Error(stderr.trim() || `git exited with code ${code}`))
+    })
+  })
+}
+
+async function localDefaultBranches(git: SimpleGit): Promise<string[]> {
+  const configured = await git
+    .raw(['config', '--get', 'init.defaultBranch'])
+    .then((out) => out.trim())
+    .catch(() => '')
+  const names = [...new Set([configured, 'main', 'master'].filter(Boolean))]
+  const found = await Promise.all(
+    names.map((name) =>
+      git
+        .raw(['rev-parse', '--verify', '--quiet', `refs/heads/${name}^{commit}`])
+        .then((out) => !!out.trim())
+        .catch(() => false)
+    )
+  )
+  return names.filter((_, i) => found[i])
+}
+
+async function withDefaultMergeBase<T>(
+  cwd: string | undefined,
+  head: string,
+  resolve: (target: string, base: string) => Promise<T>
+): Promise<T> {
+  const git = gitFor(cwd)
+  const target = await defaultBranch(cwd, false)
+  const candidates = target
+    ? [`${target.remote}/${target.branch}`, target.branch]
+    : await localDefaultBranches(git)
+  if (candidates.length === 0) throw new Error('Could not find a default branch')
+  let failure: unknown = null
+  for (const candidate of candidates) {
+    const base = await git
+      .raw(['merge-base', candidate, head])
+      .then((out) => out.trim())
+      .catch(() => '')
+    if (!base) continue
+    try {
+      return await resolve(candidate, base)
+    } catch (err) {
+      failure ??= err
+    }
+  }
+
+  throw failure ?? new Error(`Could not find a merge base with ${candidates.join(' or ')}`)
+}
+
+async function rangeCommits(
+  cwd: string,
+  base: string | null,
+  head: string
+): Promise<{ commits: GitRangeCommit[]; moreCommits: boolean }> {
+  const raw = await gitFor(cwd).raw([
+    'log',
+    '--no-show-signature',
+    '--format=%H%x1f%an%x1f%s%x1e',
+    `--max-count=${maxRangeCommits + 1}`,
+    base ? `${base}..${head}` : head,
+    '--'
+  ])
+  const commits = parseRangeCommits(raw)
+  return {
+    commits: commits.slice(0, maxRangeCommits),
+    moreCommits: commits.length > maxRangeCommits
+  }
+}
+
+export function parseRangeCommits(raw: string): GitRangeCommit[] {
+  return raw
+    .split('\x1e')
+    .map((record) => record.replace(/^\s+/, '').split('\x1f'))
+    .filter((fields) => fields.length >= 3 && objectId.test(fields[0]))
+    .map(([hash, author, subject]) => ({ hash, author, subject }))
 }
 
 export function capPatch(
@@ -159,9 +309,12 @@ export function capPatch(
   limit = maxPatchChars
 ): { patch: string; truncated: boolean } {
   if (patch.length <= limit) return { patch, truncated: false }
-  const head = patch.slice(0, limit)
+  return { patch: cutAtFile(patch.slice(0, limit)), truncated: true }
+}
+
+function cutAtFile(head: string): string {
   const boundary = head.lastIndexOf('\ndiff --git ')
-  return { patch: boundary > 0 ? head.slice(0, boundary + 1) : '', truncated: true }
+  return boundary > 0 ? head.slice(0, boundary + 1) : ''
 }
 
 export function parseNumstat(raw: string): GitCommitFile[] {
@@ -339,26 +492,33 @@ export function registerHistoryHandlers(): void {
   })
 
   ipcMain.handle('git:reviewDiff', async (_event, cwd?: string): Promise<GitReviewDiff> => {
-    const git = gitFor(cwd)
-    const target = await defaultBranch(cwd, false)
-    if (!target) throw new Error('Could not find the remote default branch')
-
-    const candidates = [`${target.remote}/${target.branch}`, target.branch]
-    for (const candidate of candidates) {
-      try {
-        const base = (await git.raw(['merge-base', candidate, 'HEAD'])).trim()
-        if (!base) continue
-        return {
-          ...(await workingTreeDiff(cwd, base, false)),
-          target: candidate
-        }
-      } catch {
-        continue
-      }
-    }
-
-    throw new Error(`Could not find a merge base with ${candidates.join(' or ')}`)
+    return withDefaultMergeBase(cwd, 'HEAD', async (target, base) => ({
+      ...(await workingTreeDiff(cwd, base, false)),
+      target
+    }))
   })
+
+  ipcMain.handle('git:branchBase', async (_event, cwd?: string): Promise<GitBranchBase | null> => {
+    const head = await gitFor(cwd)
+      .raw(['rev-parse', '--verify', '--quiet', 'HEAD'])
+      .then((out) => out.trim())
+      .catch(() => '')
+    if (!head) return null
+    return withDefaultMergeBase(cwd, head, async (target, base) => ({ target, base, head }))
+  })
+
+  ipcMain.handle(
+    'git:rangeDiff',
+    async (_event, cwd: string, base: string | null, head: string): Promise<GitRangeDiff> => {
+      if (!objectId.test(head) || (base !== null && !objectId.test(base)))
+        throw new Error('Not a commit id')
+      const [diff, commits] = await Promise.all([
+        snapshotDiff(cwd, base ?? emptyTree, head),
+        rangeCommits(cwd, base, head)
+      ])
+      return { ...diff, base: base ?? emptyTree, head, ...commits }
+    }
+  )
 
   ipcMain.handle(
     'git:turnDiff',

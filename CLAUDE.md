@@ -144,6 +144,49 @@ The 22 refractor grammars live **only** in the worker (~340 kB kept off the star
 why `syntax.ts` imports nothing and is just the extension→language map. The worker checks
 `refractor.registered()` and reports an unknown grammar as a tokenize failure rather than throwing.
 
+#### Commit ranges
+
+Shift+click on graph nodes selects a **contiguous** range: the first click is the anchor, each later
+one moves the other end, Esc or **Clear** drops it. Esc goes through `useCaptureKeydown` and counts
+only while the Git view shows and focus is inside that repo's section (not a dialog or input), and is
+then consumed. Focus on the page body does not count: every section would clear at once, and the Esc
+would also reach the window listeners of a Tour or context menu. Shift+click on the branch name
+selects the branch's own commits instead, from `git:branchBase`: HEAD is resolved to a commit id
+first and the merge-base taken against that id, through the same `withDefaultMergeBase`
+`git:reviewDiff` uses (which falls back to the local default branch when either the remote
+merge-base or the work using it fails, reporting the first such failure, and in a repo with no remote
+tries the local `init.defaultBranch`/`main`/`master` instead). An unborn HEAD answers `null`, shown as
+nothing to select. The branch name is read when `git:branchBase` answers, not at click time, and a
+tip past the loaded log opens Review straight away rather than a selection nothing can draw. A
+branch Shift+click made before the section's first status and log land is held (`pendingPick`) and
+runs once both are loaded, so "past the loaded log" is never judged against no log at all. Every
+Shift+click focuses the repo section (`tabIndex={-1}`), since the mousedown's `preventDefault` would
+otherwise leave focus in the terminal, where Esc does not count. A branch selection **follows the branch**: it records the branch
+name it was made on and is dropped once `status.current` differs, and when the log's HEAD
+(`headOf`) moves off the selection's `head`, the selection is re-resolved, and dropped if nothing is
+left. The follow check runs on the selection as well as on HEAD, so a commit landing while
+`git:branchBase` is in flight is caught up once the stale result lands; `followedHead` keeps one HEAD
+from being re-resolved twice. A re-resolve whose HEAD is not in the loaded log yet keeps the
+selection rather than dropping it; the next log reload re-runs it. Every pick and re-resolve bumps a
+sequence number, so a slow `git:branchBase` never overwrites a pick made while it ran. The render-time
+drop of a stale selection does not need to: a quiet re-resolve gives up once no branch selection
+stands, and a pick still in flight should land. Esc clears any selection, including one mid
+re-resolve whose range is not drawn. `git:rangeDiff`'s patch is streamed and the child killed past
+`maxPatchChars` or after `patchTimeoutMs`, since a root-based range diffs against the empty tree;
+for the same reason `snapshotDiff` keeps at most `maxDiffFiles` files (patch cut to match, reported
+`truncated`). `selectionRange`
+(`gitRange.ts`) derives `{ base, head, included }` from the loaded log: `base` is the older pick's
+**first** parent (`null` at a root), and `included` is everything reachable from `head` but not from
+`base`, so a merge inside the range highlights its side commits — the diff contains them. Two picks
+on parallel lines are refused (`linear: false`) rather than diffed; arbitrary non-contiguous picks
+are deliberately not offered, since no single diff represents them. A branch whose merge-base is past
+the loaded log reports its count as `N+`.
+
+**Review** opens a commit tab carrying `range: { base }` and clears the selection, rendered by `RangeView` through
+`git:rangeDiff(cwd, base, head)`: one `diff base head` (the empty tree for a `null` base) plus the
+commit list (`log base..head`, capped at `maxRangeCommits`). Both ids are checked against `objectId`.
+Commits are immutable, so the view never reloads on `git:changed`, and it is not `worktreeLines`.
+
 #### Staging from the diff (working tree only)
 
 File headers carry Stage/Unstage and Revert buttons, driven by an optional `staging` prop.
@@ -722,7 +765,12 @@ directory the tree showed — and opens with the panel on whatever view the open
 (`openFile` reads `panelView`), so clicking a file in the tree neither re-roots the tree at the repo nor
 flips the panel back to Git, and a jump from Search results stays on Search.
 
-Clicking a link sets the tab's **overlay** (`overlays` in `App`, distinct from `splits`). `Session`
+Clicking a link opens it as a `{ kind: 'file' }` tab carrying `linksFrom` (the shell tab whose links
+it came from, which `linksSourceOf` resolves so the new tab's Links view still lists them, and which
+makes `FileTab` drop `wholeFile` so the diff is preferred). Reopening an existing file tab replaces
+its `linksFrom` with whatever the new open carries, so a tree click or search jump into a tab first
+opened from a link shows the whole file, exactly as a fresh tab would. Right-clicking a link, or a file in the
+Files view (as `wholeFile`), sets the tab's **overlay** (`overlays` in `App`, distinct from `splits`). `Session`
 renders it in the rightmost slot, reusing the `'diff'` sizing key; the existing split stays mounted
 with `active={false}` (so a browser split's `WebContentsView` hides and keeps its page), and closing
 the overlay restores it. Opening a split clears the overlay, otherwise the new split would mount

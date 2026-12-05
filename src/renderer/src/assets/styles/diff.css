@@ -36,6 +36,13 @@
   color: var(--git-muted, #5d6f8f);
 }
 
+.commit-empty-detail {
+  margin: 8px 0 0;
+  font: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .commit-tools {
   position: sticky;
   top: 0;
@@ -227,6 +234,56 @@
 
 .commit-refs {
   color: var(--git-branch, #6fb2f0);
+}
+
+.range-commits {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.range-commit {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  color: var(--git-text, #b3c2da);
+}
+
+.range-commit-hash {
+  flex: 0 0 auto;
+  padding: 0;
+  font: inherit;
+  color: var(--git-hash, #7ba8d0);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.range-commit-hash:hover {
+  color: var(--git-hash-hover, #a6dcf0);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.range-commit-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.range-commit-author {
+  flex: 0 0 auto;
+  color: var(--git-muted, #5d6f8f);
+}
+
+.range-commit-more {
+  color: var(--git-muted, #5d6f8f);
 }
 
 .commit-toolbar {
