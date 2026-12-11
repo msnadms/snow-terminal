@@ -73,7 +73,7 @@ Workflows split the same way: `workflowTypes.ts` (types), `worktrees.ts` (paths,
 ### Renderer layout
 
 `App.tsx` keeps state and callbacks; the tab model and every pure derivation live in `appModel.ts`
-(`Tab`, `Pane`, `Split`, `CommandItem`, repo entries, labels, statuses, tab moves), and effects that
+(`Tab`, `Pane`, `Split`, `CommandItem`, repo entries, labels, statuses; the tab tree and its moves are `tabTree.ts`), and effects that
 own their own state are hooks (`useRepoDiscovery`, `useTabGroups`, `useRunningCommands`,
 `useAppNotices`). `WorkflowManager.tsx` likewise delegates to `workflowRows.ts` (pure row/activity
 indexing), `useWorkflowOverview`, `useRepoOrder`, `WorkflowRepoCard`, `WorkflowSessionsSection`, and
@@ -1385,34 +1385,50 @@ PTYs survive tab switches. `Terminal` takes an `active` prop and re-fits via `re
 its fit/resize is guarded on a non-zero container size so a hidden (0×0) pane is never shrunk to
 `FitAddon`'s minimum columns.
 
-Tabs are **reorderable by dragging**. `TabBar` tracks `{ from, over }` where `over` is an insertion
-**slot** in `[0, n]`; `insertAt` collapses the two no-op slots to `null`, so both the drop indicator and
-the drop are gated on one value. `App.reorderTab(from, to)` splices, converting slot to index.
+**Sessions own their tabs.** Every non-shell tab (`ChildTab`: browser, commit, diff, file) carries an
+optional `owner`, the shell tab it hangs under. `openTab` takes it from the active tab (`ownerFor`: a
+shell is its own owner, a child passes on its owner), `openFile` from `linksFrom`, and `snow browse`
+from the calling terminal (`tabForTerminal`, with or without `--split`). An explicit `null` opens a
+loose tab — the tab bar's **New browser tab**, a `snow browse` from an outside shell — and so does
+opening from the home page or the workspace manager. `tabTree` (`tabTree.ts`) derives
+segments → families → children: a family is a root tab plus the tabs it owns, and a tab whose owner
+is gone is simply a root (`orderedTabs` is `flattenTree` of the tree, parent then children).
+`closeSessions` closes every tab a closed session owns along with it. A family's children show inline
+after it while the family is active; otherwise a `+N` badge toggles them. Right-click on a child offers
+**Move out of session** (clears `owner`), the way to keep a tab past its session.
+
+Tabs are **reorderable by dragging**, through `usePointerSort` — pointer events, not HTML5
+drag-and-drop. The DOM declares the structure: `data-sort-list` on a container, `data-sort-item` on
+its sortable children, `data-sort-grip` on what starts a drag, `data-sort-ignore` on buttons that
+never do. Siblings slide aside live with transforms and the dragged item is clamped to its own list,
+so there is no refused slot to land on: a family moves within its group, a child within its family,
+and a group (by its handle) or ungrouped family along the top level. The drop commits through
+`flushSync` after clearing the transforms, and the click that ends a drag is swallowed. `App.sortTabs`
+maps the list back to a `SortList` and rewrites `tabs` with `sortTree`.
 
 The pane stack is rendered from **`mountedTabs`** — `tabs` sorted by `id`, an order reordering cannot
 disturb — not from `tabs`. Keyed reconciliation moves a reordered child with `insertBefore`, which
 resets `.xterm-viewport`'s `scrollTop`, so every terminal would jump to the top of its scrollback on a
 drag. Only the active pane is visible, so the stack's DOM order carries no meaning.
 
-### Repo tab groups
+### Workspace tab groups
 
-Every tab with a directory belongs to a group keyed on that directory's `mainWorktreeRoot` — the
-repo-wide identity behind the `withRepoLock` key and every registry lookup. It answers with the current
-worktree's own top level whenever the git dir _is_ the common dir, falling back to `dirname(common)`
-only for a linked worktree (taking `dirname` unconditionally names an unrelated directory under
-`--separate-git-dir`).
+Root tabs group by **workspace**, not by repo: the key is the worktree root of the tab's directory, so
+each linked worktree is its own group and the main checkout is another. The group's **color** is still
+the repo's — `repoColor` over the repo's `common` root — so a repo's workspaces read as related while
+staying separate. Children follow their owner and are never grouped on their own.
 
-`useTabGroups` resolves the key per distinct tab cwd through `git:mainRoot` and caches it by cwd, because
-discovery only runs for the **active** tab. The cache is dropped on `git:reposChanged`; the effect keys
-on the joined cwd list plus that epoch and reads the cache through a ref so it never re-runs on its own
-writes.
+`useTabGroups` resolves `{ key, repo }` per distinct tab cwd with one `git:workspace` on that cwd
+(the repo git itself resolves the cwd into, `null` for a non-repo parent — never a renderer path
+comparison, which a case, junction or subst difference from git's spelling would break), cached by
+cwd. It deliberately does not consult the active tab's discovered `repos`: discovery of a
+directory inside a repo answers only that repo's root, so a worktree nested inside the main checkout
+(`.claude/worktrees/…`) would match the outer repo and join its group. The cache is dropped on `git:reposChanged`; the effect keys on the joined cwd list
+plus that epoch and reads the cache through a ref so it never re-runs on its own writes.
 
-Grouping is **enforced, not merely drawn**: `regroupTabs` pulls every tab of one repo next to the first
-of that repo. It is a **derived** order (`orderedTabs`), not a `setTabs` correction — deriving keeps a
-group from fighting a drag mid-gesture and cannot loop. Tabs with **no** repo keep their place.
-`TabBar` constrains the drop rather than accepting any slot; a refused drop resolves to
-`insertAt === null` and shows nothing. Dragging a group's expand/collapse button moves the whole block
-via `App.reorderTabGroup`.
+Grouping is **enforced, not merely drawn**: `regroupTabs` pulls every root of one workspace next to the
+first of that workspace. It is a **derived** order (inside `tabTree`), not a `setTabs` correction, so
+it cannot loop. Roots with **no** workspace keep their place.
 
 The color is `repoColor(key, lanes)` — an FNV hash of the normalized root into `git.lanes`. Hashing
 alone is not enough (with four repos in an eight-lane palette a collision is likelier than not), so the

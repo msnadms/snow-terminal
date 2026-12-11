@@ -27,12 +27,21 @@ export type ShellTab = {
   setupCommand?: string
 }
 
-export type Tab =
-  | ShellTab
-  | { kind: 'commit'; id: number; cwd: string; hash: string; range?: { base: string | null } }
+export type Tab = ShellTab | ChildTab
+
+export type ChildTab =
+  | {
+      kind: 'commit'
+      id: number
+      owner?: number
+      cwd: string
+      hash: string
+      range?: { base: string | null }
+    }
   | {
       kind: 'diff'
       id: number
+      owner?: number
       cwd: string
       branch: string
       focus?: string
@@ -42,6 +51,7 @@ export type Tab =
   | {
       kind: 'file'
       id: number
+      owner?: number
       cwd: string
       path: string
       treeCwd?: string
@@ -50,7 +60,7 @@ export type Tab =
       lineKey?: number
       linksFrom?: number
     }
-  | { kind: 'browser'; id: number; url: string }
+  | { kind: 'browser'; id: number; owner?: number; url: string }
 
 export type RepoEntry = { cwd: string; presetCwd?: string; presetName?: string }
 
@@ -320,33 +330,6 @@ export function openSessionsOf(
       }
     ]
   })
-}
-
-export function moveTab<T>(ordered: T[], from: number, to: number): T[] | null {
-  const target = to > from ? to - 1 : to
-  if (from < 0 || from >= ordered.length || target < 0 || target >= ordered.length) return null
-  if (target === from) return null
-  const next = [...ordered]
-  next.splice(target, 0, next.splice(from, 1)[0])
-  return next
-}
-
-export function moveTabGroup<T>(ordered: T[], from: number, count: number, to: number): T[] | null {
-  if (
-    from < 0 ||
-    count < 1 ||
-    from + count > ordered.length ||
-    to < 0 ||
-    to > ordered.length ||
-    (to >= from && to <= from + count)
-  ) {
-    return null
-  }
-  const next = [...ordered]
-  const moved = next.splice(from, count)
-  const target = to > from ? to - count : to
-  next.splice(target, 0, ...moved)
-  return next
 }
 
 export type CodeLinks = NonNullable<AgentSession['links']>

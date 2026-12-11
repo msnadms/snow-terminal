@@ -189,15 +189,97 @@
   cursor: grab;
 }
 
-.tab-group-item-divider {
+.tab-group > .tab-family + .tab-family {
+  border-left: 1px solid
+    color-mix(in srgb, var(--tab-group, var(--ui-border-hover, #45475a)) 45%, transparent);
+}
+
+.tab-group,
+.tab-group-collapsed {
+  margin: 0 3px;
+}
+
+.tab-family {
   flex: 0 0 auto;
-  align-self: stretch;
-  width: 1px;
-  background: color-mix(
-    in srgb,
-    var(--tab-group, var(--ui-border-hover, #45475a)) 45%,
-    transparent
-  );
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: var(--ui-chrome, #11111b);
+}
+
+.tab-children {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 0 4px;
+  border-left: 2px solid var(--ui-border-hover, #45475a);
+}
+
+.tab.tab-child {
+  min-width: 70px;
+  max-width: 180px;
+  height: 24px;
+  padding: 0 6px 0 8px;
+  font-size: 11px;
+}
+
+.tab-group .tab.tab-child {
+  height: 100%;
+}
+
+.tab-kind {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--ui-faint-text, #6c7086);
+}
+
+.tab-kind-file {
+  font-size: 20px;
+  margin-bottom: 2px;
+}
+
+.tab-active .tab-kind {
+  color: inherit;
+}
+
+.tab-parent-active {
+  color: var(--ui-text, #cdd6f4);
+}
+
+.tab-children-count {
+  -webkit-app-region: no-drag;
+  flex: 0 0 auto;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 4px;
+  color: var(--ui-faint-text, #6c7086);
+  background: var(--ui-surface-hover, #313244);
+  border: none;
+  border-radius: 8px;
+  font-family: 'Hack Nerd Font Mono', monospace;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.tab-children-count:hover,
+.tab-children-open {
+  color: var(--ui-text, #cdd6f4);
+}
+
+.tabbar {
+  user-select: none;
+}
+
+.sort-list-active > [data-sort-item] {
+  transition: transform 150ms ease;
+}
+
+.sort-list-active > .sort-item-dragging {
+  position: relative;
+  z-index: 2;
+  transition: none;
+  cursor: grabbing;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
 }
 
 .tab-group-collapsed {
@@ -216,53 +298,6 @@
 .tab-group-toggle:active,
 .tab-group-collapsed:active {
   cursor: grabbing;
-}
-
-.tab-group-divider {
-  flex: 0 0 auto;
-  align-self: center;
-  width: 1px;
-  height: 22px;
-  margin: 0 3px;
-  background: var(--ui-border-hover, #45475a);
-}
-
-.tab-dragging {
-  opacity: 0.4;
-}
-
-.tab-drop-before,
-.tab-drop-after {
-  position: relative;
-}
-
-.tab-drop-before::before,
-.tab-drop-after::after {
-  content: '';
-  position: absolute;
-  top: -2px;
-  bottom: -2px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--ui-accent, #a6dcf0);
-}
-
-.tab-drop-before::before {
-  left: -3px;
-}
-
-.tab-drop-after::after {
-  right: -3px;
-}
-
-.tab-group.tab-drop-before::before {
-  left: 0;
-  z-index: 1;
-}
-
-.tab-group.tab-drop-after::after {
-  right: 0;
-  z-index: 1;
 }
 
 .tab-label {

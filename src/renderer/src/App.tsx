@@ -17,7 +17,7 @@ import FailureDialog from './components/FailureDialog'
 import PaneBoundary from './components/PaneBoundary'
 import { normalizePath } from './format'
 import { nextTerminalId } from './terminalId'
-import { regroupTabs } from './tabGroups'
+import { flattenTree, ownerFor, sortTree, tabTree, type SortList } from './tabTree'
 import { useKeybinds, usePresetDigitKeybind } from './keybinds'
 import { useAgents, type AgentSession } from './useAgents'
 import { useAppNotices } from './useAppNotices'
@@ -41,11 +41,9 @@ import {
   panelViewFor,
   unseenPanelViews,
   choosePanel,
-  moveTab,
   markCodeLinkOpened,
   linksSourceOf,
   codeLinkKey,
-  moveTabGroup,
   openSessionsOf,
   presetIndexFor,
   repoEntriesOf,
@@ -67,6 +65,7 @@ import {
   type PanelSignals,
   type PanelView,
   type RepoEntry,
+  type ChildTab,
   type Split,
   type Tab,
   type TabCodeLinks,
@@ -275,33 +274,36 @@ function App(): React.JSX.Element {
     [tabs, tabCwd, panes, terminalStatuses, titles, agentDirs, terminalAgents]
   )
 
-  const tabGroups = useTabGroups(tabs, tabCwd, repos)
+  const tabGroups = useTabGroups(tabs, tabCwd)
 
-  const groupsRef = useRef(tabGroups)
-  useEffect(() => {
-    groupsRef.current = tabGroups
-  }, [tabGroups])
-
-  const orderedTabs = useMemo(
-    () => regroupTabs(tabs, (tab) => tabGroups[tab.id] ?? null),
-    [tabs, tabGroups]
-  )
+  const groupKeyOf = useCallback((id: number) => tabGroups[id]?.key ?? null, [tabGroups])
+  const groupKeyRef = useRef(groupKeyOf)
+  const tree = useMemo(() => tabTree(tabs, groupKeyOf), [tabs, groupKeyOf])
+  const orderedTabs = useMemo(() => flattenTree(tree), [tree])
   const orderedTabsRef = useRef(orderedTabs)
-  useEffect(() => {
+  useLayoutEffect(() => {
+    groupKeyRef.current = groupKeyOf
     orderedTabsRef.current = orderedTabs
-  }, [orderedTabs])
+  }, [groupKeyOf, orderedTabs])
 
-  const sessionItems = useMemo(
+  const barSegments = useMemo(
     () =>
-      orderedTabs.map((tab) => ({
-        id: tab.id,
-        group: tabGroups[tab.id] ?? null,
-        preset:
-          tab.kind === 'shell' && tab.presetName
-            ? presets.find((preset) => preset.name === tab.presetName)
-            : undefined
-      })),
-    [orderedTabs, presets, tabGroups]
+      tree.map((segment) => {
+        const first = segment.families[0].tab.id
+        return {
+          group: segment.group,
+          color: segment.group == null ? null : (tabGroups[first]?.repo ?? null),
+          families: segment.families.map(({ tab, children }) => ({
+            tab: { id: tab.id, kind: tab.kind },
+            children: children.map((child) => ({ id: child.id, kind: child.kind })),
+            preset:
+              tab.kind === 'shell' && tab.presetName
+                ? presets.find((preset) => preset.name === tab.presetName)
+                : undefined
+          }))
+        }
+      }),
+    [tree, tabGroups, presets]
   )
 
   const labels = useMemo(() => tabLabels(tabs, cwds, browserTitles), [tabs, cwds, browserTitles])
@@ -362,8 +364,12 @@ function App(): React.JSX.Element {
     return window.api.cli.onOpen(open)
   }, [presets])
 
-  const openTab = useCallback((tab: Tab): void => {
-    setTabs((prev) => [...prev, tab])
+  const openTab = useCallback((tab: ChildTab, owner?: number | null): void => {
+    const parent =
+      owner === undefined
+        ? ownerFor(tabsRef.current.find((t) => t.id === activeIdRef.current))
+        : (owner ?? undefined)
+    setTabs((prev) => [...prev, { ...tab, owner: parent }])
     setActiveId(tab.id)
   }, [])
 
@@ -443,17 +449,20 @@ function App(): React.JSX.Element {
       }
       const id = nextIdRef.current++
       setPanelChoices((prev) => ({ ...prev, [id]: { view: panelView, seen: {} } }))
-      openTab({
-        kind: 'file',
-        id,
-        cwd: root,
-        path,
-        treeCwd: filesCwd,
-        line,
-        endLine,
-        linksFrom,
-        lineKey: Date.now()
-      })
+      openTab(
+        {
+          kind: 'file',
+          id,
+          cwd: root,
+          path,
+          treeCwd: filesCwd,
+          line,
+          endLine,
+          linksFrom,
+          lineKey: Date.now()
+        },
+        linksFrom
+      )
     },
     [openTab, filesCwd, panelView]
   )
@@ -529,23 +538,23 @@ function App(): React.JSX.Element {
   }, [])
 
   const openBrowser = useCallback(
-    (url = 'https://www.google.com'): void => {
-      openTab({ kind: 'browser', id: nextIdRef.current++, url })
+    (url = 'https://www.google.com', owner?: number | null): void => {
+      openTab({ kind: 'browser', id: nextIdRef.current++, url }, owner)
     },
     [openTab]
   )
 
   const openUrl = useCallback(
-    (url: string): void => {
+    (url: string, owner?: number | null): void => {
       const existing = browserTabShowing(tabsRef.current, browserUrlsRef.current, url)
-      if (existing === undefined) openBrowser(url)
+      if (existing === undefined) openBrowser(url, owner)
       else setActiveId(existing)
     },
     [openBrowser]
   )
 
   const openBlankBrowser = useCallback(() => {
-    openBrowser()
+    openBrowser(undefined, null)
   }, [openBrowser])
 
   const splitActive = useCallback(
@@ -596,12 +605,12 @@ function App(): React.JSX.Element {
   const browse = useCallback(
     (request: { url: string; split: boolean; terminalId?: number }): void => {
       const tabId =
-        request.split && request.terminalId !== undefined
+        request.terminalId !== undefined
           ? tabForTerminal(tabsRef.current, panesRef.current, request.terminalId)
           : null
       const current = tabId === null ? undefined : splitsRef.current[tabId]
-      if (tabId === null || (current && current.kind !== 'browser')) {
-        openUrl(request.url)
+      if (!request.split || tabId === null || (current && current.kind !== 'browser')) {
+        openUrl(request.url, tabId)
         return
       }
       const live = splitUrlsRef.current[tabId]
@@ -761,14 +770,23 @@ function App(): React.JSX.Element {
     setTourDismissed(true)
   }
 
-  const closeSessions = useCallback((ids: number[]): void => {
-    const idSet = new Set(ids)
+  const closeSessions = useCallback((closing: number[]): void => {
     const current = orderedTabsRef.current
+    const parents = new Set(closing)
+    const ids = [
+      ...closing,
+      ...current
+        .filter((t) => t.kind !== 'shell' && t.owner != null && parents.has(t.owner))
+        .map((t) => t.id)
+    ]
+    const idSet = new Set(ids)
     const remaining = current.filter((t) => !idSet.has(t.id))
     const active = activeIdRef.current
     if (typeof active === 'number' && idSet.has(active)) {
       const index = current.findIndex((t) => t.id === active)
-      const neighbor = remaining[index - 1] ?? remaining[index]
+      const neighbor =
+        current.slice(0, index).findLast((t) => !idSet.has(t.id)) ??
+        current.slice(index + 1).find((t) => !idSet.has(t.id))
       setActiveId(neighbor ? neighbor.id : lastVisitedRef.current)
     }
     setTabs(remaining)
@@ -847,26 +865,15 @@ function App(): React.JSX.Element {
     setActiveId('workflows')
   }, [])
 
-  const reorderTab = useCallback((from: number, to: number): void => {
-    setTabs(
-      (prev) =>
-        moveTab(
-          regroupTabs(prev, (tab) => groupsRef.current[tab.id] ?? null),
-          from,
-          to
-        ) ?? prev
-    )
+  const sortTabs = useCallback((list: SortList, from: number, to: number, count: number): void => {
+    setTabs((prev) => sortTree(tabTree(prev, groupKeyRef.current), list, from, to, count) ?? prev)
   }, [])
 
-  const reorderTabGroup = useCallback((from: number, count: number, to: number): void => {
-    setTabs(
-      (prev) =>
-        moveTabGroup(
-          regroupTabs(prev, (tab) => groupsRef.current[tab.id] ?? null),
-          from,
-          count,
-          to
-        ) ?? prev
+  const detachTab = useCallback((id: number): void => {
+    setTabs((prev) =>
+      flattenTree(tabTree(prev, groupKeyRef.current)).map((tab) =>
+        tab.id === id && tab.kind !== 'shell' ? { ...tab, owner: undefined } : tab
+      )
     )
   }, [])
 
@@ -944,7 +951,7 @@ function App(): React.JSX.Element {
         <div className="content">
           <div className="terminal-area">
             <TabBar
-              sessions={sessionItems}
+              segments={barSegments}
               activeId={activeId}
               labels={labels}
               statuses={tabStatuses}
@@ -952,8 +959,8 @@ function App(): React.JSX.Element {
               onClose={closeSession}
               onCloseGroup={closeSessions}
               onAddGroup={addSession}
-              onReorder={reorderTab}
-              onReorderGroup={reorderTabGroup}
+              onSort={sortTabs}
+              onDetach={detachTab}
               onAdd={addDefaultSession}
               onOpenBrowser={openBlankBrowser}
               onOpenWorkflows={openWorkflows}

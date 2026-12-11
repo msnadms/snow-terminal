@@ -18,8 +18,6 @@ import {
   panelViewFor,
   unseenPanelViews,
   choosePanel,
-  moveTab,
-  moveTabGroup,
   presetIndexFor,
   repoEntriesOf,
   tabForTerminal,
@@ -126,23 +124,6 @@ describe('tabLabels', () => {
     expect(labels[4]).toBe('Browser')
     expect(labels[5]).toBe('snow')
     expect(labels[1]).toMatch(/^abcdef1/)
-  })
-})
-
-describe('tab moves', () => {
-  it('moves one tab to an insertion slot', () => {
-    expect(moveTab(['a', 'b', 'c'], 0, 3)).toEqual(['b', 'c', 'a'])
-    expect(moveTab(['a', 'b', 'c'], 2, 0)).toEqual(['c', 'a', 'b'])
-    expect(moveTab(['a', 'b', 'c'], 1, 1)).toBeNull()
-    expect(moveTab(['a', 'b', 'c'], 1, 2)).toBeNull()
-    expect(moveTab(['a'], 3, 0)).toBeNull()
-  })
-
-  it('moves a contiguous group', () => {
-    expect(moveTabGroup(['a', 'b', 'c', 'd'], 0, 2, 4)).toEqual(['c', 'd', 'a', 'b'])
-    expect(moveTabGroup(['a', 'b', 'c', 'd'], 2, 2, 0)).toEqual(['c', 'd', 'a', 'b'])
-    expect(moveTabGroup(['a', 'b', 'c', 'd'], 0, 2, 1)).toBeNull()
-    expect(moveTabGroup(['a', 'b', 'c', 'd'], 0, 0, 3)).toBeNull()
   })
 })
 

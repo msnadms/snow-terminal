@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Tab } from './appModel'
-import type { GitRepo } from './components/GitPanel'
-import { isInside, normalizePath, uniqueBy } from './format'
+import { uniqueBy } from './format'
+
+export type TabGroup = { key: string; repo: string }
 
 export function useTabGroups(
   tabs: Tab[],
-  tabCwd: (tab: Tab) => string | undefined,
-  repos: GitRepo[] | null
-): Record<number, string | null> {
-  const [roots, setRoots] = useState<Record<string, string | null>>({})
+  tabCwd: (tab: Tab) => string | undefined
+): Record<number, TabGroup | null> {
+  const [roots, setRoots] = useState<Record<string, TabGroup | null>>({})
   const [rootsEpoch, setRootsEpoch] = useState(0)
   const rootsRef = useRef(roots)
   useEffect(() => {
@@ -38,12 +38,9 @@ export function useTabGroups(
     if (dirs.length === 0) return
     Promise.all(
       dirs.map(async (dir) => {
-        const owner = (repos ?? []).find((repo) =>
-          isInside(normalizePath(dir), normalizePath(repo.path))
-        )
         try {
-          const root = owner ? owner.common : await window.api.git.mainRoot(dir)
-          return [[dir, root] as const]
+          const owner = await window.api.git.workspace(dir)
+          return [[dir, owner ? { key: owner.path, repo: owner.common } : null] as const]
         } catch {
           return []
         }
@@ -54,15 +51,16 @@ export function useTabGroups(
     return () => {
       cancelled = true
     }
-  }, [rootsKey, rootsEpoch, repos])
+  }, [rootsKey, rootsEpoch])
 
   return useMemo(() => {
-    const result: Record<number, string | null> = {}
+    const result: Record<number, TabGroup | null> = {}
     for (const tab of tabs) {
       const dir = tabCwd(tab)
       const root = dir ? roots[dir] : null
       const presetName = tab.kind === 'shell' ? tab.presetName : undefined
-      result[tab.id] = root || (presetName ? `preset:${presetName}` : null)
+      const preset = presetName ? `preset:${presetName}` : null
+      result[tab.id] = root ?? (preset ? { key: preset, repo: preset } : null)
     }
     return result
   }, [tabs, tabCwd, roots])

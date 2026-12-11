@@ -1,15 +1,19 @@
 import { Fragment, memo, useMemo, useState } from 'react'
 import ContextMenu from './ContextMenu'
+import { fileIcon } from '@renderer/fileIcons'
 import { repoColor } from '@renderer/repoColor'
-import { groupSlotAllowed, slotAllowed } from '@renderer/tabGroups'
+import type { SortList } from '@renderer/tabTree'
 import { useGitColors } from '@renderer/useGitColors'
-import type { CommandItem, SessionStatus } from '../appModel'
+import { usePointerSort } from '@renderer/usePointerSort'
+import type { CommandItem, SessionStatus, Tab } from '../appModel'
 import type { Preset } from '../useSnowconfig'
 
-type TabSession = { id: number; group: string | null; preset?: Preset }
+export type BarTab = { id: number; kind: Tab['kind'] }
+export type BarFamily = { tab: BarTab; children: BarTab[]; preset?: Preset }
+export type BarSegment = { group: string | null; color: string | null; families: BarFamily[] }
 
 interface TabBarProps {
-  sessions: TabSession[]
+  segments: BarSegment[]
   activeId: number | 'home' | 'workflows'
   labels: Record<number, string>
   statuses: Record<number, SessionStatus>
@@ -20,8 +24,8 @@ interface TabBarProps {
   onClose: (id: number) => void
   onCloseGroup: (ids: number[]) => void
   onAddGroup: (preset: Preset) => void
-  onReorder: (from: number, to: number) => void
-  onReorderGroup: (from: number, count: number, to: number) => void
+  onSort: (list: SortList, from: number, to: number, count: number) => void
+  onDetach: (id: number) => void
   onAdd: () => void
   onOpenBrowser: () => void
   onOpenWorkflows: () => void
@@ -35,8 +39,24 @@ interface TabBarProps {
   canSplit: boolean
 }
 
+const kindIcons: Record<Exclude<Tab['kind'], 'shell' | 'file'>, string> = {
+  browser: '\u{f0ac}',
+  commit: '\u{f417}',
+  diff: '\u{f044}'
+}
+
+function sortListOf(id: string): SortList | null {
+  if (id === 'top') return { kind: 'top' }
+  const at = id.indexOf(':')
+  const kind = id.slice(0, at)
+  const value = id.slice(at + 1)
+  if (kind === 'group') return { kind: 'group', group: value }
+  if (kind === 'family') return { kind: 'family', parent: Number(value) }
+  return null
+}
+
 function TabBar({
-  sessions,
+  segments,
   activeId,
   labels,
   statuses,
@@ -47,8 +67,8 @@ function TabBar({
   onClose,
   onCloseGroup,
   onAddGroup,
-  onReorder,
-  onReorderGroup,
+  onSort,
+  onDetach,
   onAdd,
   onOpenBrowser,
   onOpenWorkflows,
@@ -72,69 +92,49 @@ function TabBar({
     x: number
     y: number
   } | null>(null)
-  const [drag, setDrag] = useState<
-    | { kind: 'tab'; from: number; over: number }
-    | { kind: 'group'; from: number; count: number; over: number }
-    | null
-  >(null)
+  const [tabMenu, setTabMenu] = useState<{
+    id: number
+    x: number
+    y: number
+  } | null>(null)
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
+  const [toggledFamilies, setToggledFamilies] = useState<Set<number>>(new Set())
   const lanes = useGitColors()?.lanes
 
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
+  const sortPointerDown = usePointerSort((list, from, to, count) => {
+    const target = sortListOf(list)
+    if (target) onSort(target, from, to, count)
+  })
 
-  const groups = useMemo(() => sessions.map((session) => session.group), [sessions])
+  const placement = useMemo(() => {
+    const result = new Map<number, { group: string | null; parent: number }>()
+    for (const segment of segments)
+      for (const family of segment.families) {
+        result.set(family.tab.id, { group: segment.group, parent: family.tab.id })
+        for (const child of family.children)
+          result.set(child.id, { group: segment.group, parent: family.tab.id })
+      }
+    return result
+  }, [segments])
 
-  const insertAt = drag
-    ? drag.kind === 'tab'
-      ? drag.over !== drag.from &&
-        drag.over !== drag.from + 1 &&
-        slotAllowed(groups, drag.from, drag.over)
-        ? drag.over
-        : null
-      : groupSlotAllowed(groups, drag.from, drag.count, drag.over)
-        ? drag.over
-        : null
-    : null
+  const activePlace = typeof activeId === 'number' ? placement.get(activeId) : undefined
 
-  const updateDragOver = (over: number): void => {
-    setDrag((current) => (current && current.over !== over ? { ...current, over } : current))
-  }
-
-  const finishDrop = (): void => {
-    if (drag && insertAt !== null) {
-      if (drag.kind === 'tab') onReorder(drag.from, insertAt)
-      else onReorderGroup(drag.from, drag.count, insertAt)
+  const [lastActiveId, setLastActiveId] = useState(activeId)
+  if (activeId !== lastActiveId) {
+    setLastActiveId(activeId)
+    const before = typeof lastActiveId === 'number' ? placement.get(lastActiveId) : undefined
+    if (before?.parent !== activePlace?.parent) {
+      const next = new Set(toggledFamilies)
+      if (before) next.delete(before.parent)
+      if (activePlace) next.delete(activePlace.parent)
+      if (next.size !== toggledFamilies.size) setToggledFamilies(next)
     }
-    setDrag(null)
-  }
-
-  const groupDropClass = (from: number, count: number): string =>
-    insertAt === from
-      ? ' tab-drop-before'
-      : insertAt === sessions.length && insertAt === from + count
-        ? ' tab-drop-after'
-        : ''
-
-  const beginGroupDrag = (
-    e: React.DragEvent<HTMLButtonElement>,
-    from: number,
-    count: number
-  ): void => {
-    e.dataTransfer.effectAllowed = 'move'
-    e.dataTransfer.setData('text/plain', `group:${from}`)
-    setDrag({ kind: 'group', from, count, over: from })
-  }
-
-  const dragOverGroup = (
-    e: React.DragEvent<HTMLElement>,
-    from: number,
-    count: number,
-    collapsed = true
-  ): void => {
-    if (!drag) return
-    e.preventDefault()
-    e.dataTransfer.dropEffect = 'move'
-    const rect = e.currentTarget.getBoundingClientRect()
-    updateDragOver(collapsed && e.clientX >= rect.left + rect.width / 2 ? from + count : from)
+    const group = activePlace?.group
+    if (group != null && collapsedGroups.has(group)) {
+      const next = new Set(collapsedGroups)
+      next.delete(group)
+      setCollapsedGroups(next)
+    }
   }
 
   const toggleGroup = (group: string): void => {
@@ -146,95 +146,140 @@ function TabBar({
     })
   }
 
-  const [lastActiveId, setLastActiveId] = useState(activeId)
-  if (activeId !== lastActiveId) {
-    setLastActiveId(activeId)
-    const group = sessions.find((s) => s.id === activeId)?.group
-    if (group != null && collapsedGroups.has(group)) {
-      const next = new Set(collapsedGroups)
-      next.delete(group)
-      setCollapsedGroups(next)
-    }
+  const toggleFamily = (id: number): void => {
+    setToggledFamilies((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
   }
 
-  type Segment =
-    | { kind: 'single'; session: TabSession; index: number }
-    | {
-        kind: 'group'
-        group: string
-        items: { session: TabSession; index: number }[]
-      }
-
-  const segments = useMemo(() => {
-    const result: Segment[] = []
-    sessions.forEach((session, index) => {
-      const last = result[result.length - 1]
-      if (session.group != null && last?.kind === 'group' && last.group === session.group) {
-        last.items.push({ session, index })
-      } else if (session.group != null) {
-        result.push({ kind: 'group', group: session.group, items: [{ session, index }] })
-      } else {
-        result.push({ kind: 'single', session, index })
-      }
-    })
-    return result
-  }, [sessions])
+  const icon = (tab: BarTab): React.JSX.Element | null => {
+    if (tab.kind === 'shell') {
+      const status = statuses[tab.id]
+      return status && status !== 'idle' && activeId !== tab.id ? (
+        <span className={`tab-status tab-status-${status}`} />
+      ) : null
+    }
+    if (tab.kind === 'file') {
+      const { glyph, color } = fileIcon(labels[tab.id] ?? '')
+      return (
+        <span className="tab-kind tab-kind-file" style={color ? { color } : undefined}>
+          {glyph}
+        </span>
+      )
+    }
+    return <span className="tab-kind">{kindIcons[tab.kind]}</span>
+  }
 
   const renderTab = (
-    session: TabSession,
-    i: number,
-    group?: { from: number; count: number }
+    tab: BarTab,
+    options: { child?: boolean; family?: BarFamily; expanded?: boolean } = {}
   ): React.JSX.Element => {
-    const { id } = session
-    const groupBoundary =
-      group != null &&
-      (insertAt === group.from ||
-        (insertAt === sessions.length && insertAt === group.from + group.count))
-    const drop = groupBoundary
-      ? ''
-      : insertAt === i
-        ? ' tab-drop-before'
-        : insertAt === sessions.length && i === sessions.length - 1
-          ? ' tab-drop-after'
-          : ''
+    const { child = false, family, expanded = false } = options
+    const childActive = !child && activeId !== tab.id && activePlace?.parent === tab.id
     return (
       <div
-        className={`tab${activeId === id ? ' tab-active' : ''}${drag?.kind === 'tab' && drag.from === i ? ' tab-dragging' : ''}${drop}`}
-        draggable
-        onDragStart={(e) => {
-          e.dataTransfer.effectAllowed = 'move'
-          e.dataTransfer.setData('text/plain', String(id))
-          setDrag({ kind: 'tab', from: i, over: i })
-        }}
-        onDragOver={(e) => {
-          if (!drag) return
+        className={`tab${child ? ' tab-child' : ''}${activeId === tab.id ? ' tab-active' : ''}${childActive ? ' tab-parent-active' : ''}`}
+        data-sort-grip=""
+        data-sort-item={child ? '' : undefined}
+        onClick={() => onSelect(tab.id)}
+        onContextMenu={(e) => {
+          if (!child) return
           e.preventDefault()
-          e.dataTransfer.dropEffect = 'move'
-          const rect = e.currentTarget.getBoundingClientRect()
-          const over = e.clientX < rect.left + rect.width / 2 ? i : i + 1
-          updateDragOver(over)
+          e.stopPropagation()
+          setTabMenu({ id: tab.id, x: e.clientX, y: e.clientY })
         }}
-        onDrop={(e) => {
-          e.preventDefault()
-          finishDrop()
-        }}
-        onDragEnd={() => setDrag(null)}
-        onClick={() => onSelect(id)}
       >
-        {statuses[id] && statuses[id] !== 'idle' && activeId !== id && (
-          <span className={`tab-status tab-status-${statuses[id]}`} />
+        {icon(tab)}
+        <span className="tab-label">{labels[tab.id] ?? `Session ${tab.id}`}</span>
+        {family && family.children.length > 0 && (
+          <button
+            className={`tab-children-count${expanded ? ' tab-children-open' : ''}`}
+            data-sort-ignore=""
+            onClick={(e) => {
+              e.stopPropagation()
+              toggleFamily(tab.id)
+            }}
+            title={expanded ? 'Hide tabs' : `Show ${family.children.length} tabs`}
+          >
+            {expanded ? '\u{f104}' : `+${family.children.length}`}
+          </button>
         )}
-        <span className="tab-label">{labels[id] ?? `Session ${id}`}</span>
         <button
           className="tab-close"
+          data-sort-ignore=""
           onClick={(e) => {
             e.stopPropagation()
-            onClose(id)
+            onClose(tab.id)
           }}
-          title="Close session"
+          title={child || tab.kind !== 'shell' ? 'Close tab' : 'Close session'}
         >
-          
+          {'\u{ea76}'}
         </button>
+      </div>
+    )
+  }
+
+  const renderFamily = (family: BarFamily): React.JSX.Element => {
+    const id = family.tab.id
+    const expanded =
+      family.children.length > 0 && (activePlace?.parent === id) !== toggledFamilies.has(id)
+    return (
+      <div className="tab-family" data-sort-item="" key={id}>
+        {renderTab(family.tab, { family, expanded })}
+        {expanded && (
+          <div className="tab-children" data-sort-list={`family:${id}`}>
+            {family.children.map((child) => (
+              <Fragment key={child.id}>{renderTab(child, { child: true })}</Fragment>
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const renderGroup = (segment: BarSegment & { group: string }): React.JSX.Element => {
+    const style = {
+      '--tab-group': repoColor(segment.color ?? segment.group, lanes)
+    } as React.CSSProperties
+    const ids = segment.families.flatMap((f) => [f.tab.id, ...f.children.map((c) => c.id)])
+    const preset = segment.families.find((f) => f.preset != null)?.preset
+    const onGroupContextMenu = (e: React.MouseEvent): void => {
+      e.preventDefault()
+      setGroupMenu({ ids, preset, x: e.clientX, y: e.clientY })
+    }
+    if (collapsedGroups.has(segment.group)) {
+      return (
+        <button
+          key={segment.group}
+          className="tab-group-collapsed"
+          style={style}
+          data-sort-item=""
+          data-sort-grip=""
+          onClick={() => toggleGroup(segment.group)}
+          onContextMenu={onGroupContextMenu}
+          title={`${ids.length} tabs (click to expand, drag to reorder)`}
+        />
+      )
+    }
+    return (
+      <div
+        key={segment.group}
+        className="tab-group"
+        style={style}
+        data-sort-item=""
+        data-sort-list={`group:${segment.group}`}
+        onContextMenu={onGroupContextMenu}
+      >
+        <button
+          className="tab-group-toggle"
+          data-sort-grip=""
+          onClick={() => toggleGroup(segment.group)}
+          title="Collapse group (drag to reorder)"
+        />
+        {segment.families.map(renderFamily)}
       </div>
     )
   }
@@ -264,104 +309,29 @@ function TabBar({
         onClick={() => onSelect('home')}
         title="Home"
       >
-        󱎱
+        {'\u{f13b1}'}
       </button>
       <button
         className={`tab-workflows${activeId === 'workflows' ? ' tab-active' : ''}`}
         onClick={onOpenWorkflows}
         title="Workspaces"
       >
-        
+        {'\u{f52e}'}
       </button>
       <div
         className="tab-list"
+        data-sort-list="top"
+        onPointerDown={sortPointerDown}
         onWheel={(e) => {
           if (e.deltaY === 0) return
           e.currentTarget.scrollLeft += e.deltaY
         }}
       >
-        {segments.map((seg, si) => {
-          const boundaryDivider =
-            si > 0 && (seg.kind === 'group' || segments[si - 1].kind === 'group')
-
-          if (seg.kind === 'single') {
-            return (
-              <Fragment key={seg.session.id}>
-                {boundaryDivider && <span className="tab-group-divider" />}
-                {renderTab(seg.session, seg.index)}
-              </Fragment>
-            )
-          }
-
-          const color = repoColor(seg.group, lanes)
-          const style = { '--tab-group': color } as React.CSSProperties
-          const collapsed = collapsedGroups.has(seg.group)
-          const ids = seg.items.map((it) => it.session.id)
-          const preset = seg.items.find((it) => it.session.preset != null)?.session.preset
-          const onGroupContextMenu = (e: React.MouseEvent): void => {
-            e.preventDefault()
-            setGroupMenu({ ids, preset, x: e.clientX, y: e.clientY })
-          }
-
-          if (collapsed) {
-            const from = seg.items[0].index
-            const count = seg.items.length
-            return (
-              <Fragment key={seg.group}>
-                {boundaryDivider && <span className="tab-group-divider" />}
-                <button
-                  className={`tab-group-collapsed${drag?.kind === 'group' && drag.from === from ? ' tab-dragging' : ''}${groupDropClass(from, count)}`}
-                  style={style}
-                  draggable
-                  onDragStart={(e) => beginGroupDrag(e, from, count)}
-                  onDragOver={(e) => dragOverGroup(e, from, count)}
-                  onDrop={(e) => {
-                    e.preventDefault()
-                    finishDrop()
-                  }}
-                  onDragEnd={() => setDrag(null)}
-                  onClick={() => toggleGroup(seg.group)}
-                  onContextMenu={onGroupContextMenu}
-                  title={`${seg.items.length} tabs (click to expand, drag to reorder)`}
-                />
-              </Fragment>
-            )
-          }
-
-          const from = seg.items[0].index
-          const count = seg.items.length
-
-          return (
-            <Fragment key={seg.group}>
-              {boundaryDivider && <span className="tab-group-divider" />}
-              <div
-                className={`tab-group${drag?.kind === 'group' && drag.from === from ? ' tab-dragging' : ''}${groupDropClass(from, count)}`}
-                style={style}
-                onContextMenu={onGroupContextMenu}
-              >
-                <button
-                  className="tab-group-toggle"
-                  draggable
-                  onDragStart={(e) => beginGroupDrag(e, from, count)}
-                  onDragOver={(e) => dragOverGroup(e, from, count, false)}
-                  onDrop={(e) => {
-                    e.preventDefault()
-                    finishDrop()
-                  }}
-                  onDragEnd={() => setDrag(null)}
-                  onClick={() => toggleGroup(seg.group)}
-                  title="Collapse group (drag to reorder)"
-                />
-                {seg.items.map(({ session, index }, ii) => (
-                  <Fragment key={session.id}>
-                    {ii > 0 && <span className="tab-group-item-divider" />}
-                    {renderTab(session, index, { from, count })}
-                  </Fragment>
-                ))}
-              </div>
-            </Fragment>
-          )
-        })}
+        {segments.map((segment) =>
+          segment.group == null
+            ? renderFamily(segment.families[0])
+            : renderGroup({ ...segment, group: segment.group })
+        )}
       </div>
       <button
         className="tab-add"
@@ -424,7 +394,7 @@ function TabBar({
               }}
               title={active ? `Stop: ${label}` : label}
             >
-              {!active ? '' : ''}
+              {!active ? '\u{f4b5}' : '\u{f04d}'}
             </button>
           </Fragment>
         )
@@ -441,12 +411,25 @@ function TabBar({
         disabled={!canSplit}
         title="Split terminal (right-click for presets)"
       >
-        
+        {'\u{eb56}'}
       </button>
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)}>
           <button className="context-menu-item" onClick={() => removeCommand(menu.item)}>
             Remove “{menu.item.command}” from {menu.item.presetName}
+          </button>
+        </ContextMenu>
+      )}
+      {tabMenu && (
+        <ContextMenu x={tabMenu.x} y={tabMenu.y} onClose={() => setTabMenu(null)}>
+          <button
+            className="context-menu-item context-menu-item--action"
+            onClick={() => {
+              onDetach(tabMenu.id)
+              setTabMenu(null)
+            }}
+          >
+            Move out of session
           </button>
         </ContextMenu>
       )}
@@ -496,7 +479,7 @@ function TabBar({
               setSplitMenu(null)
             }}
           >
-            <span className="context-menu-icon"></span> Split with browser
+            <span className="context-menu-icon">{'\u{f0ac}'}</span> Split with browser
           </button>
           {presets.map((preset, i) => (
             <button

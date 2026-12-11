@@ -110,6 +110,11 @@ export function registerWatchHandlers(): void {
     async (_event, cwd?: string): Promise<GitRepo[]> => (await discoveryState(cwd)).repos
   )
 
+  ipcMain.handle('git:workspace', async (_event, cwd?: string): Promise<GitRepo | null> => {
+    const state = await discoveryState(cwd)
+    return state.root ? (state.repos[0] ?? null) : null
+  })
+
   ipcMain.handle('git:mainRoot', (_event, cwd?: string): Promise<string | null> =>
     mainWorktreeRoot(cwd)
   )

@@ -145,6 +145,7 @@ const git = {
   blame: (cwd: string | undefined, rev: string, filePath: string): Promise<GitBlameResult> =>
     ipcRenderer.invoke('git:blame', cwd, rev, filePath),
   discover: (cwd?: string): Promise<GitRepo[]> => ipcRenderer.invoke('git:discover', cwd),
+  workspace: (cwd?: string): Promise<GitRepo | null> => ipcRenderer.invoke('git:workspace', cwd),
   mainRoot: (cwd?: string): Promise<string | null> => ipcRenderer.invoke('git:mainRoot', cwd),
   log: (cwd?: string, maxCount?: number): Promise<GitLog> =>
     ipcRenderer.invoke('git:log', cwd, maxCount),
