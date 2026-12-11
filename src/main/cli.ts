@@ -133,7 +133,44 @@ function focusWindow(): void {
 let launched: { argv: string[]; cwd: string } | null = null
 let startupPreset: Preset | null = null
 
+const helpLines = [
+  'Usage:',
+  ...[
+    ['snow', 'open snow'],
+    ['snow <folder> [name]', 'open a session there, saving it as a preset'],
+    ['snow browse <url> [--split]', 'open an http(s) page in a tab, or beside this session'],
+    ['snow theme <url> [name] [--force]', 'install a theme and make it active'],
+    ['snow hooks <install|remove>', 'add or remove the agent status hooks'],
+    ['snow hooks protection <warn|deny|off>', 'set workspace stash protection'],
+    ['snow --help', 'show this help'],
+    ['snow --version', 'show the version']
+  ].flatMap(([usage, description]) => [`  ${usage}`, `      ${description}`])
+]
+
+const versionFlags = ['--version', '-v']
+const helpFlags = ['--help', '-h']
+
+export function cliOutput(argv: string[], version: string): string | null {
+  const args = argv.slice(1)
+  if (args.some((arg) => helpFlags.includes(arg))) return helpLines.join('\n') + '\n'
+  if (args.some((arg) => versionFlags.includes(arg))) return `snow ${version}\n`
+  return null
+}
+
+function printOutput(text: string): void {
+  try {
+    fs.writeSync(1, text)
+  } catch {
+    return
+  }
+}
+
 export function startCli(): boolean {
+  const output = cliOutput(process.argv, app.getVersion())
+  if (output !== null) {
+    printOutput(output)
+    return false
+  }
   const caller: Caller = {
     binding: process.env.SNOW_AGENT_BINDING,
     owner: process.env.SNOW_AGENT_OWNER
@@ -171,15 +208,68 @@ function posixShim(forwardSlashes: boolean): string {
   const command = launcherParts()
     .map((part) => shQuote(forwardSlashes ? part.replace(/\\/g, '/') : part))
     .join(' ')
-  return `#!/bin/sh\nnohup ${command} "$@" >/dev/null 2>&1 &\n`
+  const help = helpLines.join('\n')
+  const version = shQuote(`snow ${app.getVersion()}`)
+  return [
+    '#!/bin/sh',
+    'for arg in "$@"; do',
+    '  case "$arg" in',
+    `    ${helpFlags.join('|')}) cat <<'EOF'`,
+    help,
+    'EOF',
+    '      exit 0 ;;',
+    '  esac',
+    'done',
+    'for arg in "$@"; do',
+    '  case "$arg" in',
+    `    ${versionFlags.join('|')}) echo ${version}; exit 0 ;;`,
+    '  esac',
+    'done',
+    `nohup ${command} "$@" >/dev/null 2>&1 &`,
+    ''
+  ].join('\n')
+}
+
+export function cmdEcho(line: string): string {
+  return `echo(${line.replace(/[\^&<>|()]/g, '^$&').replace(/%/g, '%%')}`
+}
+
+export function cmdShimText(command: string, version: string): string {
+  const flagTest = (flag: string, found: string): string =>
+    `if not "!snowargs: ${flag} =!"=="!snowargs!" set "snowflag=${found}"`
+  return [
+    '@echo off',
+    'setlocal DisableDelayedExpansion',
+    'set "snowargs= %* "',
+    'setlocal EnableDelayedExpansion',
+    'set "snowflag="',
+    ...versionFlags.map((flag) => flagTest(flag, 'version')),
+    ...helpFlags.map((flag) => flagTest(flag, 'help')),
+    'endlocal & set "snowflag=%snowflag%"',
+    'if "%snowflag%"=="help" goto help',
+    'if "%snowflag%"=="version" goto version',
+    `start "" ${command} %*`,
+    'exit /b %errorlevel%',
+    ':help',
+    ...helpLines.map(cmdEcho),
+    'exit /b 0',
+    ':version',
+    cmdEcho(`snow ${version}`),
+    'exit /b 0',
+    ''
+  ].join('\r\n')
+}
+
+function cmdShim(): string {
+  const command = launcherParts()
+    .map((part) => `"${part}"`)
+    .join(' ')
+  return cmdShimText(command, app.getVersion())
 }
 
 function shims(): Record<string, string> {
   if (process.platform !== 'win32') return { snow: posixShim(false) }
-  const command = launcherParts()
-    .map((part) => `"${part}"`)
-    .join(' ')
-  return { 'snow.cmd': `@echo off\r\nstart "" ${command} %*\r\n`, snow: posixShim(true) }
+  return { 'snow.cmd': cmdShim(), snow: posixShim(true) }
 }
 
 function pathDirs(): string[] {

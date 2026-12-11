@@ -1036,7 +1036,14 @@ one.
 The shim is `~/.local/bin/snow` (`nohup … &`) or `%LOCALAPPDATA%\Microsoft\WindowsApps\snow.cmd`
 (`start ""`) — that directory is on the user `PATH` by default on Win10/11; `%LOCALAPPDATA%\snow\bin`
 is the fallback. Windows also gets the extensionless sh shim beside it (see _`snow browse`_), and
-either file missing or stale rewrites both. The target is `process.env.APPIMAGE ?? process.execPath`.
+either file missing or stale rewrites both. Both shims answer `--help`/`-h` and `--version`/`-v`
+themselves (help text and version baked in, so an update rewrites them) — they detach the app with
+its output discarded, so the app's own `cliOutput` check in `startCli` only reaches a terminal when
+the exe is run directly (scoop, the `.deb` symlink, dev; Electron attaches to the parent console on
+Windows). `snow.cmd` matches a flag as a whole space-separated token of the raw `%*`, compared under
+delayed expansion: a `for` over `%*` breaks on an unquoted `)`, and both it and `%1` split on `=`,
+`,` and `;`, so `?x=-v` would read as `-v`. The launch line ends `exit /b %errorlevel%` so a failed
+`start` is not reported as success. The target is `process.env.APPIMAGE ?? process.execPath`.
 snow never edits `PATH` itself.
 
 ## Workspaces (workflow internals)
