@@ -85,6 +85,8 @@ Grab an installer for your OS from the
 snow                # open snow
 snow ~/code/api     # open a session there, saving it as a preset
 snow .              # same, for the current directory
+snow browse "<url>" # open an http(s) page in a browser tab
+snow browse "<url>" --split # ...or beside the session this was run from
 snow --help         # usage
 snow --version
 ```
@@ -94,6 +96,15 @@ it, so it also shows up on the home page and answers to the preset keybinds
 from then on. Pass a folder an existing preset already points at and that
 preset opens instead - nothing is duplicated. When snow is already running the
 folder opens as a new tab in that window rather than a second app.
+
+`snow browse` is meant for agents and scripts: it opens the page in the running
+window (starting snow if needed), or focuses a tab already showing it. Only
+`http:` and `https:` URLs are accepted. Quote the URL. In PowerShell or `cmd` on
+Windows, a URL containing `&` needs quotes that reach `snow` itself: write
+`snow browse '"<url>"'` in PowerShell, or `snow browse "<url>"` in `cmd`. Git
+Bash needs nothing extra. With `--split`, run from one of snow's own terminals,
+the page opens as the split of that terminal's session instead, replacing any
+split it already had (a split already on that page is just focused); run from anywhere else it falls back to a tab.
 
 You do not have to install the command. Scoop, the `.deb`, and the snap put
 `snow` on your `PATH` themselves; every other build (the macOS `.dmg`, the

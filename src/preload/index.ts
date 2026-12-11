@@ -27,6 +27,7 @@ import type { PullRequestStatus } from '../main/pullRequestTypes'
 import type { ThemeResult } from '../main/theme'
 import type { ThemeInstallResult } from '../main/themeInstall'
 import type { AgentsResult } from '../main/agents'
+import type { BrowseRequest } from '../main/cli'
 import type { HooksResult, HooksState } from '../main/hooks'
 import type { SnowignoreResult } from '../main/snowignore'
 import type { DirListing, SearchResult } from '../main/files'
@@ -388,6 +389,12 @@ const cli = {
     const listener = (_e: IpcRendererEvent, preset: Preset): void => callback(preset)
     ipcRenderer.on('cli:open', listener)
     return () => ipcRenderer.removeListener('cli:open', listener)
+  },
+  pendingBrowse: (): Promise<BrowseRequest | null> => ipcRenderer.invoke('cli:pendingBrowse'),
+  onBrowse: (callback: (request: BrowseRequest) => void): (() => void) => {
+    const listener = (_e: IpcRendererEvent, request: BrowseRequest): void => callback(request)
+    ipcRenderer.on('cli:browse', listener)
+    return () => ipcRenderer.removeListener('cli:browse', listener)
   }
 }
 

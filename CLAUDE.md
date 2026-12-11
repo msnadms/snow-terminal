@@ -945,6 +945,28 @@ renderer looking the name up would miss a just-created preset. `App` still prefe
 / `snow hooks` still opens a directory of that name. Both entry points (startup argv and
 `second-instance`) go through the one `runArgs`.
 
+### `snow browse <url>`
+
+Opens an `http(s)` page in a browser tab, for agents and skills to hand a page to the human.
+`browseUrl` refuses every other scheme. A running window gets `cli:browse`; a launch that starts
+snow holds the request for `cli:pendingBrowse` (consumed once). Both land in `App`'s `browse`. Without
+`--split` it calls `openUrl`, which focuses a tab already showing the page (`browserTabShowing`)
+rather than opening a duplicate. `--split` opens it as the browser split of the **calling** session
+instead: the CLI process passes
+its inherited `SNOW_AGENT_BINDING`/`SNOW_AGENT_OWNER` as `requestSingleInstanceLock`'s
+`additionalData`, the running instance resolves the token through `terminalFor` (the same `live` map,
+and only for its own owner), and `App`'s `browse` maps that terminal to its tab with
+`tabForTerminal`. No resolvable terminal (an outside shell, dev mode, or a launch that starts snow)
+falls back to a tab. A split already on that page (its live URL, reported through `onSplitUrl`) is
+only focused, so re-running the command keeps the page's state and history. The log records only
+the URL's origin and path (`loggedUrl`), since a query may carry a token.
+
+On Windows, cmd.exe splits the line that invokes `snow.cmd` at a bare `&`. PowerShell and Git Bash
+both drop the quotes from an argument with no spaces, so no `.cmd` can recover the URL. The
+installer therefore writes an extensionless `#!/bin/sh` shim beside `snow.cmd`. Git Bash, which runs
+agents' shell tools, picks it first and launches the exe directly. cmd and PowerShell ignore it.
+PowerShell callers pass `'"<url>"'`.
+
 ### `snow theme <url> [name]`
 
 `themeInstall.ts` owns the download. Sources must be `https:`; a `github.com/…/blob/…` URL is rewritten
@@ -1009,8 +1031,9 @@ one.
 
 The shim is `~/.local/bin/snow` (`nohup … &`) or `%LOCALAPPDATA%\Microsoft\WindowsApps\snow.cmd`
 (`start ""`) — that directory is on the user `PATH` by default on Win10/11; `%LOCALAPPDATA%\snow\bin`
-is the fallback. The target is `process.env.APPIMAGE ?? process.execPath`. snow never edits `PATH`
-itself.
+is the fallback. Windows also gets the extensionless sh shim beside it (see _`snow browse`_), and
+either file missing or stale rewrites both. The target is `process.env.APPIMAGE ?? process.execPath`.
+snow never edits `PATH` itself.
 
 ## Workspaces (workflow internals)
 

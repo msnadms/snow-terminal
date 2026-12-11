@@ -52,6 +52,8 @@ import {
   sessionStatusesOf,
   shellTerminals,
   tabCwdOf,
+  samePage,
+  tabForTerminal,
   tabLabels,
   type ActiveId,
   type TabTurn,
@@ -93,6 +95,7 @@ function App(): React.JSX.Element {
   const [panelChoices, setPanelChoices] = useState<Record<number, PanelChoice>>({})
   const [browserTitles, setBrowserTitles] = useState<Record<number, string>>({})
   const browserUrlsRef = useRef<Record<number, string>>({})
+  const splitUrlsRef = useRef<Record<number, { splitId: number; url: string }>>({})
   const [terminalStatuses, setTerminalStatuses] = useState<TerminalStatuses>({})
   const [titles, setTitles] = useState<Record<number, string>>({})
   const [interruptedTerminals, setInterruptedTerminals] = useState<Record<number, number>>({})
@@ -107,12 +110,16 @@ function App(): React.JSX.Element {
   const activeIdRef = useRef(activeId)
   const lastVisitedRef = useRef<AppPage>('home')
   const cwdsRef = useRef(cwds)
+  const panesRef = useRef(panes)
+  const splitsRef = useRef(splits)
   useEffect(() => {
     tabsRef.current = tabs
     activeIdRef.current = activeId
     if (typeof activeId === 'string') lastVisitedRef.current = activeId
     cwdsRef.current = cwds
-  }, [tabs, activeId, cwds])
+    panesRef.current = panes
+    splitsRef.current = splits
+  }, [tabs, activeId, cwds, panes, splits])
   const {
     presets,
     name: configName,
@@ -528,7 +535,7 @@ function App(): React.JSX.Element {
     [openTab]
   )
 
-  const openPullRequest = useCallback(
+  const openUrl = useCallback(
     (url: string): void => {
       const existing = browserTabShowing(tabsRef.current, browserUrlsRef.current, url)
       if (existing === undefined) openBrowser(url)
@@ -581,6 +588,42 @@ function App(): React.JSX.Element {
       return next
     })
   }, [])
+
+  const handleSplitUrl = useCallback((sessionId: number, splitId: number, url: string): void => {
+    splitUrlsRef.current[sessionId] = { splitId, url }
+  }, [])
+
+  const browse = useCallback(
+    (request: { url: string; split: boolean; terminalId?: number }): void => {
+      const tabId =
+        request.split && request.terminalId !== undefined
+          ? tabForTerminal(tabsRef.current, panesRef.current, request.terminalId)
+          : null
+      if (tabId === null) {
+        openUrl(request.url)
+        return
+      }
+      const current = splitsRef.current[tabId]
+      const live = splitUrlsRef.current[tabId]
+      const showing =
+        current?.kind === 'browser' &&
+        samePage(live?.splitId === current.id ? live.url : current.url, request.url)
+      if (!showing) {
+        const id = nextIdRef.current++
+        setSplits((prev) => ({ ...prev, [tabId]: { kind: 'browser', id, url: request.url } }))
+      }
+      closeOverlay(tabId)
+      setActiveId(tabId)
+    },
+    [openUrl, closeOverlay]
+  )
+
+  useEffect(() => {
+    window.api.cli.pendingBrowse().then((request) => {
+      if (request) browse(request)
+    })
+    return window.api.cli.onBrowse(browse)
+  }, [browse])
 
   const openSplit = (split: Split): void => {
     if (!activeTab || activeTab.kind !== 'shell') return
@@ -744,6 +787,7 @@ function App(): React.JSX.Element {
     setPanelChoices(dropKeys)
     setBrowserTitles(dropKeys)
     browserUrlsRef.current = dropKeys(browserUrlsRef.current)
+    splitUrlsRef.current = dropKeys(splitUrlsRef.current)
     setTerminalStatuses(dropKeys)
     setTitles(dropKeys)
   }, [])
@@ -949,7 +993,7 @@ function App(): React.JSX.Element {
                   onCloseSession={closeSession}
                   onOpenDiff={openDiff}
                   onReviewAll={openReview}
-                  onOpenUrl={openPullRequest}
+                  onOpenUrl={openUrl}
                   onCloseWorktree={closeWorktree}
                   sessionStatuses={sessionDirStatuses}
                   sessionTitles={sessionDirTitles}
@@ -1056,6 +1100,7 @@ function App(): React.JSX.Element {
                       onBottomLayout={handleBottomLayout}
                       onPaneRatios={handlePaneRatios}
                       onCloseSplit={closeSplit}
+                      onSplitUrl={handleSplitUrl}
                       onCloseOverlay={closeOverlay}
                       onOpenCommit={openCommit}
                       onSetupStarted={handleSetupStarted}

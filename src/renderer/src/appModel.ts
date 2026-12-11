@@ -639,6 +639,10 @@ function pageKey(url: string): string {
   }
 }
 
+export function samePage(a: string, b: string): boolean {
+  return pageKey(a) === pageKey(b)
+}
+
 export function browserTabShowing(
   tabs: Tab[],
   urls: Record<number, string>,

@@ -36,6 +36,7 @@ interface SessionProps {
   onPaneRatios: (sessionId: number, ratios: number[]) => void
   onClosePane: (sessionId: number, paneId: number) => void
   onCloseSplit: (sessionId: number) => void
+  onSplitUrl: (sessionId: number, splitId: number, url: string) => void
   onCloseOverlay: (sessionId: number) => void
   onOpenCommit: (cwd: string, hash: string) => void
   onSetupStarted: (sessionId: number) => void
@@ -53,7 +54,8 @@ function renderSplit(
   split: Split,
   active: boolean,
   onOpenCommit: (cwd: string, hash: string) => void,
-  onClose: () => void
+  onClose: () => void,
+  onUrl: (splitId: number, url: string) => void
 ): React.JSX.Element {
   switch (split.kind) {
     case 'commit':
@@ -77,7 +79,15 @@ function renderSplit(
         />
       )
     case 'browser':
-      return <BrowserTab id={split.id} initialUrl={split.url} active={active} onClose={onClose} />
+      return (
+        <BrowserTab
+          id={split.id}
+          initialUrl={split.url}
+          active={active}
+          onUrl={(url) => onUrl(split.id, url)}
+          onClose={onClose}
+        />
+      )
   }
 }
 
@@ -100,6 +110,7 @@ function Session({
   onPaneRatios,
   onClosePane,
   onCloseSplit,
+  onSplitUrl,
   onCloseOverlay,
   onOpenCommit,
   onSetupStarted,
@@ -317,7 +328,13 @@ function Session({
             />
             <div className="terminal-diff-split" style={{ flexGrow: growValues['diff'] }}>
               {split &&
-                renderSplit(split, active && !overlay, onOpenCommit, () => onCloseSplit(id))}
+                renderSplit(
+                  split,
+                  active && !overlay,
+                  onOpenCommit,
+                  () => onCloseSplit(id),
+                  (splitId, url) => onSplitUrl(id, splitId, url)
+                )}
               {overlay && 'kind' in overlay
                 ? (turn && (
                     <TurnDiffView

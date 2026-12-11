@@ -3,6 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { broadcast, expandHome, samePath } from './config'
+import { terminalFor } from './agents'
 import { log } from './log'
 import { runHooks, type HooksResult } from './hooks'
 import { presetForDir, type Preset } from './snowconfig'
@@ -13,6 +14,7 @@ type CommandState = 'ready' | 'install' | 'update' | 'path'
 
 let startupThemeInstall: ThemeInstallResult | null = null
 let startupHooks: HooksResult | null = null
+let startupBrowse: BrowseRequest | null = null
 
 function positionalArgs(argv: string[], cwd: string): string[] {
   return argv
@@ -42,7 +44,46 @@ function presetFor(args: string[], cwd: string): Preset | null {
   return preset
 }
 
-function runArgs(argv: string[], cwd: string, retainResult = false): Preset | null {
+export function browseUrl(arg: string): string | null {
+  try {
+    const url = new URL(arg)
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+export function loggedUrl(arg: string): string {
+  const url = browseUrl(arg)
+  if (url === null) return arg.split(/[?#]/)[0]
+  const parsed = new URL(url)
+  return parsed.origin + parsed.pathname
+}
+
+export type BrowseRequest = { url: string; split: boolean; terminalId?: number }
+
+type Caller = { binding?: string; owner?: string }
+
+function callerOf(data: unknown): Caller {
+  if (!data || typeof data !== 'object') return {}
+  const { binding, owner } = data as Record<string, unknown>
+  return {
+    binding: typeof binding === 'string' ? binding : undefined,
+    owner: typeof owner === 'string' ? owner : undefined
+  }
+}
+
+function callerTerminal(caller: Caller): number | undefined {
+  if (!caller.binding || !caller.owner) return undefined
+  return terminalFor(caller.binding, caller.owner)
+}
+
+function runArgs(
+  argv: string[],
+  cwd: string,
+  retainResult = false,
+  caller: Caller = {}
+): Preset | null {
   const args = positionalArgs(argv, cwd)
   if (args.length < 2) return presetFor(args, cwd)
 
@@ -61,6 +102,22 @@ function runArgs(argv: string[], cwd: string, retainResult = false): Preset | nu
     return null
   }
 
+  if (args[0] === 'browse') {
+    const url = browseUrl(args[1])
+    const split = argv.includes('--split')
+    const terminalId = split ? callerTerminal(caller) : undefined
+    log(url ? 'info' : 'error', 'cli', url ? 'browse' : 'refused browse url', {
+      url: loggedUrl(args[1]),
+      split,
+      terminalId: terminalId ?? null
+    })
+    if (!url) return null
+    const request: BrowseRequest = { url, split, terminalId }
+    if (retainResult) startupBrowse = request
+    else broadcast('cli:browse', request)
+    return null
+  }
+
   return presetFor(args, cwd)
 }
 
@@ -76,12 +133,16 @@ let launched: { argv: string[]; cwd: string } | null = null
 let startupPreset: Preset | null = null
 
 export function startCli(): boolean {
-  if (app.isPackaged && !app.requestSingleInstanceLock()) return false
+  const caller: Caller = {
+    binding: process.env.SNOW_AGENT_BINDING,
+    owner: process.env.SNOW_AGENT_OWNER
+  }
+  if (app.isPackaged && !app.requestSingleInstanceLock(caller)) return false
 
   launched = { argv: process.argv, cwd: process.cwd() }
-  app.on('second-instance', (_event, argv, workingDirectory) => {
+  app.on('second-instance', (_event, argv, workingDirectory, data) => {
     focusWindow()
-    const preset = runArgs(argv, workingDirectory)
+    const preset = runArgs(argv, workingDirectory, false, callerOf(data))
     if (preset) broadcast('cli:open', preset)
   })
   return true
@@ -95,18 +156,19 @@ function commandDir(): string {
   return path.join(base, 'snow', 'bin')
 }
 
-function commandPath(): string {
-  return path.join(commandDir(), process.platform === 'win32' ? 'snow.cmd' : 'snow')
+function launcher(forwardSlashes = false): string {
+  const parts = [process.env.APPIMAGE || process.execPath]
+  if (!app.isPackaged) parts.push(app.getAppPath())
+  return parts.map((part) => `"${forwardSlashes ? part.replace(/\\/g, '/') : part}"`).join(' ')
 }
 
-function launcher(): string {
-  const target = process.env.APPIMAGE || process.execPath
-  return app.isPackaged ? `"${target}"` : `"${target}" "${app.getAppPath()}"`
+function posixShim(forwardSlashes: boolean): string {
+  return `#!/bin/sh\nnohup ${launcher(forwardSlashes)} "$@" >/dev/null 2>&1 &\n`
 }
 
-function shim(): string {
-  if (process.platform === 'win32') return `@echo off\r\nstart "" ${launcher()} %*\r\n`
-  return `#!/bin/sh\nnohup ${launcher()} "$@" >/dev/null 2>&1 &\n`
+function shims(): Record<string, string> {
+  if (process.platform !== 'win32') return { snow: posixShim(false) }
+  return { 'snow.cmd': `@echo off\r\nstart "" ${launcher()} %*\r\n`, snow: posixShim(true) }
 }
 
 function pathDirs(): string[] {
@@ -128,40 +190,50 @@ function alreadyOnPath(): boolean {
   return pathDirs().some((dir) => names.some((name) => fs.existsSync(path.join(dir, name))))
 }
 
-function commandState(contents: string | null, dir: string): CommandState {
-  if (contents === null) return alreadyOnPath() ? 'ready' : 'install'
-  if (contents !== shim()) return 'update'
+function readShim(file: string): string | null {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+function commandState(installed: (string | null)[], wanted: string[], dir: string): CommandState {
+  if (installed.every((contents) => contents === null)) return alreadyOnPath() ? 'ready' : 'install'
+  if (installed.some((contents, i) => contents !== wanted[i])) return 'update'
   return onPath(dir) ? 'ready' : 'path'
 }
 
 function installCommand(): void {
   if (!app.isPackaged) return
-  const file = commandPath()
-  const dir = path.dirname(file)
-  let contents: string | null = null
-  try {
-    contents = fs.readFileSync(file, 'utf8')
-  } catch {
-    contents = null
-  }
-
-  const state = commandState(contents, dir)
+  const dir = commandDir()
+  const files = Object.entries(shims()).map(([name, contents]) => ({
+    file: path.join(dir, name),
+    contents
+  }))
+  const state = commandState(
+    files.map(({ file }) => readShim(file)),
+    files.map(({ contents }) => contents),
+    dir
+  )
   if (state === 'ready') return
   if (state === 'path') {
-    log('warn', 'cli', 'command not on PATH', { path: file, dir })
+    log('warn', 'cli', 'command not on PATH', { dir })
     return
   }
 
   try {
     fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(file, shim())
-    if (process.platform !== 'win32') fs.chmodSync(file, 0o755)
+    for (const { file, contents } of files) {
+      fs.writeFileSync(file, contents)
+      if (process.platform !== 'win32') fs.chmodSync(file, 0o755)
+    }
   } catch (err) {
-    log('error', 'cli', 'install failed', { path: file, error: (err as Error).message })
+    log('error', 'cli', 'install failed', { dir, error: (err as Error).message })
     return
   }
   log('info', 'cli', state === 'update' ? 'command relinked' : 'command installed', {
-    path: file,
+    dir,
     onPath: onPath(dir)
   })
 }
@@ -175,6 +247,11 @@ export function registerCliHandlers(): void {
     const preset = startupPreset
     startupPreset = null
     return preset
+  })
+  ipcMain.handle('cli:pendingBrowse', (): BrowseRequest | null => {
+    const request = startupBrowse
+    startupBrowse = null
+    return request
   })
   ipcMain.handle('theme:pendingInstall', (): ThemeInstallResult | null => {
     const result = startupThemeInstall

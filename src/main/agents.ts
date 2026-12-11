@@ -252,6 +252,10 @@ export function retainTerminal(token: string, id: number): void {
   live.set(token, { id, since: Date.now() })
 }
 
+export function terminalFor(token: string, owner: string): number | undefined {
+  return owner === agentOwner ? live.get(token)?.id : undefined
+}
+
 export function retireTerminal(token: string): void {
   const terminal = live.get(token)
   if (!terminal) return
