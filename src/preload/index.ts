@@ -390,7 +390,7 @@ const cli = {
     ipcRenderer.on('cli:open', listener)
     return () => ipcRenderer.removeListener('cli:open', listener)
   },
-  pendingBrowse: (): Promise<BrowseRequest | null> => ipcRenderer.invoke('cli:pendingBrowse'),
+  pendingBrowse: (): Promise<BrowseRequest[]> => ipcRenderer.invoke('cli:pendingBrowse'),
   onBrowse: (callback: (request: BrowseRequest) => void): (() => void) => {
     const listener = (_e: IpcRendererEvent, request: BrowseRequest): void => callback(request)
     ipcRenderer.on('cli:browse', listener)

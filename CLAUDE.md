@@ -948,8 +948,9 @@ renderer looking the name up would miss a just-created preset. `App` still prefe
 ### `snow browse <url>`
 
 Opens an `http(s)` page in a browser tab, for agents and skills to hand a page to the human.
-`browseUrl` refuses every other scheme. A running window gets `cli:browse`; a launch that starts
-snow holds the request for `cli:pendingBrowse` (consumed once). Both land in `App`'s `browse`. Without
+`browseUrl` refuses every other scheme. Until the renderer first calls `cli:pendingBrowse`, every
+request (the launching one and any `second-instance` one arriving while the window loads) is queued
+and handed over as a list; after that each is broadcast as `cli:browse`. Both land in `App`'s `browse`. Without
 `--split` it calls `openUrl`, which focuses a tab already showing the page (`browserTabShowing`)
 rather than opening a duplicate. `--split` opens it as the browser split of the **calling** session
 instead: the CLI process passes
@@ -957,8 +958,11 @@ its inherited `SNOW_AGENT_BINDING`/`SNOW_AGENT_OWNER` as `requestSingleInstanceL
 `additionalData`, the running instance resolves the token through `terminalFor` (the same `live` map,
 and only for its own owner), and `App`'s `browse` maps that terminal to its tab with
 `tabForTerminal`. No resolvable terminal (an outside shell, dev mode, or a launch that starts snow)
-falls back to a tab. A split already on that page (its live URL, reported through `onSplitUrl`) is
-only focused, so re-running the command keeps the page's state and history. The log records only
+falls back to a tab, and so does a tab whose split is not a browser (a diff or commit split is never
+replaced). A split already on that page — the URL it opened with, or its live URL reported through
+`onSplitUrl`, so a redirect still matches — is only focused, so re-running the command keeps the
+page's state and history. `App`'s state refs are assigned in a layout effect, so an IPC landing
+right after a commit already sees the new panes and splits. The log records only
 the URL's origin and path (`loggedUrl`), since a query may carry a token.
 
 On Windows, cmd.exe splits the line that invokes `snow.cmd` at a bare `&`. PowerShell and Git Bash

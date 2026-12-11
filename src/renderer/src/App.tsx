@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import ActionBar from './components/ActionBar'
 import CommitView from './components/CommitView'
 import RangeView from './components/RangeView'
@@ -112,7 +112,7 @@ function App(): React.JSX.Element {
   const cwdsRef = useRef(cwds)
   const panesRef = useRef(panes)
   const splitsRef = useRef(splits)
-  useEffect(() => {
+  useLayoutEffect(() => {
     tabsRef.current = tabs
     activeIdRef.current = activeId
     if (typeof activeId === 'string') lastVisitedRef.current = activeId
@@ -599,15 +599,16 @@ function App(): React.JSX.Element {
         request.split && request.terminalId !== undefined
           ? tabForTerminal(tabsRef.current, panesRef.current, request.terminalId)
           : null
-      if (tabId === null) {
+      const current = tabId === null ? undefined : splitsRef.current[tabId]
+      if (tabId === null || (current && current.kind !== 'browser')) {
         openUrl(request.url)
         return
       }
-      const current = splitsRef.current[tabId]
       const live = splitUrlsRef.current[tabId]
       const showing =
         current?.kind === 'browser' &&
-        samePage(live?.splitId === current.id ? live.url : current.url, request.url)
+        (samePage(current.url, request.url) ||
+          (live?.splitId === current.id && samePage(live.url, request.url)))
       if (!showing) {
         const id = nextIdRef.current++
         setSplits((prev) => ({ ...prev, [tabId]: { kind: 'browser', id, url: request.url } }))
@@ -619,9 +620,7 @@ function App(): React.JSX.Element {
   )
 
   useEffect(() => {
-    window.api.cli.pendingBrowse().then((request) => {
-      if (request) browse(request)
-    })
+    window.api.cli.pendingBrowse().then((requests) => requests.forEach(browse))
     return window.api.cli.onBrowse(browse)
   }, [browse])
 

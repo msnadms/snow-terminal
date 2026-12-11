@@ -14,7 +14,8 @@ type CommandState = 'ready' | 'install' | 'update' | 'path'
 
 let startupThemeInstall: ThemeInstallResult | null = null
 let startupHooks: HooksResult | null = null
-let startupBrowse: BrowseRequest | null = null
+let pendingBrowses: BrowseRequest[] = []
+let browseSubscribed = false
 
 function positionalArgs(argv: string[], cwd: string): string[] {
   return argv
@@ -113,8 +114,8 @@ function runArgs(
     })
     if (!url) return null
     const request: BrowseRequest = { url, split, terminalId }
-    if (retainResult) startupBrowse = request
-    else broadcast('cli:browse', request)
+    if (browseSubscribed) broadcast('cli:browse', request)
+    else pendingBrowses.push(request)
     return null
   }
 
@@ -156,19 +157,29 @@ function commandDir(): string {
   return path.join(base, 'snow', 'bin')
 }
 
-function launcher(forwardSlashes = false): string {
+function launcherParts(): string[] {
   const parts = [process.env.APPIMAGE || process.execPath]
   if (!app.isPackaged) parts.push(app.getAppPath())
-  return parts.map((part) => `"${forwardSlashes ? part.replace(/\\/g, '/') : part}"`).join(' ')
+  return parts
+}
+
+export function shQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`
 }
 
 function posixShim(forwardSlashes: boolean): string {
-  return `#!/bin/sh\nnohup ${launcher(forwardSlashes)} "$@" >/dev/null 2>&1 &\n`
+  const command = launcherParts()
+    .map((part) => shQuote(forwardSlashes ? part.replace(/\\/g, '/') : part))
+    .join(' ')
+  return `#!/bin/sh\nnohup ${command} "$@" >/dev/null 2>&1 &\n`
 }
 
 function shims(): Record<string, string> {
   if (process.platform !== 'win32') return { snow: posixShim(false) }
-  return { 'snow.cmd': `@echo off\r\nstart "" ${launcher()} %*\r\n`, snow: posixShim(true) }
+  const command = launcherParts()
+    .map((part) => `"${part}"`)
+    .join(' ')
+  return { 'snow.cmd': `@echo off\r\nstart "" ${command} %*\r\n`, snow: posixShim(true) }
 }
 
 function pathDirs(): string[] {
@@ -248,10 +259,11 @@ export function registerCliHandlers(): void {
     startupPreset = null
     return preset
   })
-  ipcMain.handle('cli:pendingBrowse', (): BrowseRequest | null => {
-    const request = startupBrowse
-    startupBrowse = null
-    return request
+  ipcMain.handle('cli:pendingBrowse', (): BrowseRequest[] => {
+    const requests = pendingBrowses
+    pendingBrowses = []
+    browseSubscribed = true
+    return requests
   })
   ipcMain.handle('theme:pendingInstall', (): ThemeInstallResult | null => {
     const result = startupThemeInstall

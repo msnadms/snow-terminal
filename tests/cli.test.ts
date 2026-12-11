@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { browseUrl, loggedUrl } from '../src/main/cli'
+import { browseUrl, loggedUrl, shQuote } from '../src/main/cli'
 
 describe('browseUrl', () => {
   it.each([
@@ -29,5 +29,15 @@ describe('loggedUrl', () => {
     ['file:///etc/passwd', 'file:///etc/passwd']
   ])('keeps a refused argument up to its query: %s', (raw, expected) => {
     expect(loggedUrl(raw)).toBe(expected)
+  })
+})
+
+describe('shQuote', () => {
+  it.each([
+    ['C:/Program Files/snow/snow.exe', `'C:/Program Files/snow/snow.exe'`],
+    ['/home/a$b/`x`/snow', `'/home/a$b/\`x\`/snow'`],
+    [`/opt/it's/snow`, `'/opt/it'\\''s/snow'`]
+  ])('quotes %s', (raw, expected) => {
+    expect(shQuote(raw)).toBe(expected)
   })
 })
