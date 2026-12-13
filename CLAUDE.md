@@ -927,9 +927,13 @@ an interactive `"ask"` for warn mode; Codex gets a non-blocking `systemMessage` 
 
 `src/main/cli.ts` owns both what the app does with `process.argv` and the shim that puts `snow` on
 `PATH`. `startCli()` is the **first** statement in `index.ts` (above `initLogging()`), returning `false`
-when this process must not become an app, which `index.ts` turns into `app.exit(0)`. Flags are checked
-**before** the instance lock, so `snow --help` answers while a window is open. The single-instance lock
-is taken **only when packaged** — in dev it would hand `npm run dev` off to an installed snow.
+when this process must not become an app, which `index.ts` turns into `app.exit(0)`. The single-instance
+lock is taken **only when packaged** — in dev it would hand `npm run dev` off to an installed snow.
+
+There is deliberately no `--help` or `--version`. The Windows exe is GUI-subsystem, so nothing that
+launches it waits or hands it a stdout: scoop's shim and PowerShell both return before Electron
+starts, and its output lands on the console late or not at all. Answering in the shims instead only
+covers installs whose `snow` is snow's own shim, which scoop's is not.
 
 Argument parsing never slices argv by position (Electron hands `second-instance` a different shape):
 `folderArg` takes the first argument that is neither a flag nor `app.getAppPath()`, resolved against the
@@ -943,7 +947,18 @@ renderer looking the name up would miss a just-created preset. `App` still prefe
 
 `runArgs` dispatches on the first positional **with at least one more argument**, so a bare `snow theme`
 / `snow hooks` still opens a directory of that name. Both entry points (startup argv and
-`second-instance`) go through the one `runArgs`.
+`second-instance`) go through the one `runArgs`. `snow pr` is the one exception, since it is useful
+bare: `pullRequestDir` takes it unless the reporting directory holds a folder named `pr`.
+
+### `snow pr [folder]`
+
+Opens the checked-out branch's pull request through `pullRequestFor` (`git.ts`), the very function
+behind `git:openPullRequest`, so the CLI and the action bar's button cannot drift. A URL goes through
+the same `queueBrowse` as `snow browse`, with the caller's terminal always attached, so the tab hangs
+under the calling session and `--split` behaves identically. A failure (unpushed, unknown forge,
+not a directory) is broadcast as `cli:pullRequest` and rendered by `useAppNotices` in
+`FailureDialog`; one from the launching argv is retained for `cli:pendingPullRequest`, as a theme
+install's is.
 
 ### `snow browse <url>`
 
@@ -1036,13 +1051,7 @@ one.
 The shim is `~/.local/bin/snow` (`nohup … &`) or `%LOCALAPPDATA%\Microsoft\WindowsApps\snow.cmd`
 (`start ""`) — that directory is on the user `PATH` by default on Win10/11; `%LOCALAPPDATA%\snow\bin`
 is the fallback. Windows also gets the extensionless sh shim beside it (see _`snow browse`_), and
-either file missing or stale rewrites both. Both shims answer `--help`/`-h` and `--version`/`-v`
-themselves (help text and version baked in, so an update rewrites them) — they detach the app with
-its output discarded, so the app's own `cliOutput` check in `startCli` only reaches a terminal when
-the exe is run directly (scoop, the `.deb` symlink, dev; Electron attaches to the parent console on
-Windows). `snow.cmd` matches a flag as a whole space-separated token of the raw `%*`, compared under
-delayed expansion: a `for` over `%*` breaks on an unquoted `)`, and both it and `%1` split on `=`,
-`,` and `;`, so `?x=-v` would read as `-v`. The launch line ends `exit /b %errorlevel%` so a failed
+either file missing or stale rewrites both. `snow.cmd` ends `exit /b %errorlevel%` so a failed
 `start` is not reported as success. The target is `process.env.APPIMAGE ?? process.execPath`.
 snow never edits `PATH` itself.
 

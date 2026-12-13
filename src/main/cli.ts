@@ -4,6 +4,8 @@ import os from 'os'
 import path from 'path'
 import { broadcast, expandHome, samePath } from './config'
 import { terminalFor } from './agents'
+import { pullRequestFor } from './git'
+import type { GitPullRequestResult } from './gitTypes'
 import { log } from './log'
 import { runHooks, type HooksResult } from './hooks'
 import { presetForDir, type Preset } from './snowconfig'
@@ -14,6 +16,7 @@ type CommandState = 'ready' | 'install' | 'update' | 'path'
 
 let startupThemeInstall: ThemeInstallResult | null = null
 let startupHooks: HooksResult | null = null
+let startupPullRequest: GitPullRequestResult | null = null
 let pendingBrowses: BrowseRequest[] = []
 let browseSubscribed = false
 
@@ -79,6 +82,47 @@ function callerTerminal(caller: Caller): number | undefined {
   return terminalFor(caller.binding, caller.owner)
 }
 
+function queueBrowse(request: BrowseRequest): void {
+  if (browseSubscribed) broadcast('cli:browse', request)
+  else pendingBrowses.push(request)
+}
+
+function isDirectory(dir: string): boolean {
+  try {
+    return fs.statSync(dir).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+export function pullRequestDir(args: string[], cwd: string): string | null {
+  if (args[0] !== 'pr') return null
+  if (args.length > 1) return path.resolve(cwd, expandHome(args[1]))
+  return isDirectory(path.resolve(cwd, 'pr')) ? null : cwd
+}
+
+function openPullRequest(dir: string, split: boolean, retainResult: boolean, caller: Caller): void {
+  const terminalId = callerTerminal(caller)
+  const pending: Promise<GitPullRequestResult> = isDirectory(dir)
+    ? pullRequestFor(dir)
+    : Promise.resolve({ ok: false, error: `Not a directory: ${dir}` })
+  void pending.then((result) => {
+    log(result.ok ? 'info' : 'error', 'cli', result.ok ? 'pull request' : 'pull request failed', {
+      dir,
+      url: result.url ? loggedUrl(result.url) : null,
+      split,
+      terminalId: terminalId ?? null,
+      error: result.error ?? null
+    })
+    if (result.ok && result.url) {
+      queueBrowse({ url: result.url, split, terminalId })
+      return
+    }
+    if (retainResult) startupPullRequest = result
+    broadcast('cli:pullRequest', result)
+  })
+}
+
 function runArgs(
   argv: string[],
   cwd: string,
@@ -86,6 +130,11 @@ function runArgs(
   caller: Caller = {}
 ): Preset | null {
   const args = positionalArgs(argv, cwd)
+  const prDir = pullRequestDir(args, cwd)
+  if (prDir) {
+    openPullRequest(prDir, argv.includes('--split'), retainResult, caller)
+    return null
+  }
   if (args.length < 2) return presetFor(args, cwd)
 
   if (args[0] === 'theme') {
@@ -113,9 +162,7 @@ function runArgs(
       terminalId: terminalId ?? null
     })
     if (!url) return null
-    const request: BrowseRequest = { url, split, terminalId }
-    if (browseSubscribed) broadcast('cli:browse', request)
-    else pendingBrowses.push(request)
+    queueBrowse({ url, split, terminalId })
     return null
   }
 
@@ -133,44 +180,7 @@ function focusWindow(): void {
 let launched: { argv: string[]; cwd: string } | null = null
 let startupPreset: Preset | null = null
 
-const helpLines = [
-  'Usage:',
-  ...[
-    ['snow', 'open snow'],
-    ['snow <folder> [name]', 'open a session there, saving it as a preset'],
-    ['snow browse <url> [--split]', 'open an http(s) page in a tab, or beside this session'],
-    ['snow theme <url> [name] [--force]', 'install a theme and make it active'],
-    ['snow hooks <install|remove>', 'add or remove the agent status hooks'],
-    ['snow hooks protection <warn|deny|off>', 'set workspace stash protection'],
-    ['snow --help', 'show this help'],
-    ['snow --version', 'show the version']
-  ].flatMap(([usage, description]) => [`  ${usage}`, `      ${description}`])
-]
-
-const versionFlags = ['--version', '-v']
-const helpFlags = ['--help', '-h']
-
-export function cliOutput(argv: string[], version: string): string | null {
-  const args = argv.slice(1)
-  if (args.some((arg) => helpFlags.includes(arg))) return helpLines.join('\n') + '\n'
-  if (args.some((arg) => versionFlags.includes(arg))) return `snow ${version}\n`
-  return null
-}
-
-function printOutput(text: string): void {
-  try {
-    fs.writeSync(1, text)
-  } catch {
-    return
-  }
-}
-
 export function startCli(): boolean {
-  const output = cliOutput(process.argv, app.getVersion())
-  if (output !== null) {
-    printOutput(output)
-    return false
-  }
   const caller: Caller = {
     binding: process.env.SNOW_AGENT_BINDING,
     owner: process.env.SNOW_AGENT_OWNER
@@ -208,63 +218,18 @@ function posixShim(forwardSlashes: boolean): string {
   const command = launcherParts()
     .map((part) => shQuote(forwardSlashes ? part.replace(/\\/g, '/') : part))
     .join(' ')
-  const help = helpLines.join('\n')
-  const version = shQuote(`snow ${app.getVersion()}`)
-  return [
-    '#!/bin/sh',
-    'for arg in "$@"; do',
-    '  case "$arg" in',
-    `    ${helpFlags.join('|')}) cat <<'EOF'`,
-    help,
-    'EOF',
-    '      exit 0 ;;',
-    '  esac',
-    'done',
-    'for arg in "$@"; do',
-    '  case "$arg" in',
-    `    ${versionFlags.join('|')}) echo ${version}; exit 0 ;;`,
-    '  esac',
-    'done',
-    `nohup ${command} "$@" >/dev/null 2>&1 &`,
-    ''
-  ].join('\n')
+  return `#!/bin/sh\nnohup ${command} "$@" >/dev/null 2>&1 &\n`
 }
 
-export function cmdEcho(line: string): string {
-  return `echo(${line.replace(/[\^&<>|()]/g, '^$&').replace(/%/g, '%%')}`
-}
-
-export function cmdShimText(command: string, version: string): string {
-  const flagTest = (flag: string, found: string): string =>
-    `if not "!snowargs: ${flag} =!"=="!snowargs!" set "snowflag=${found}"`
-  return [
-    '@echo off',
-    'setlocal DisableDelayedExpansion',
-    'set "snowargs= %* "',
-    'setlocal EnableDelayedExpansion',
-    'set "snowflag="',
-    ...versionFlags.map((flag) => flagTest(flag, 'version')),
-    ...helpFlags.map((flag) => flagTest(flag, 'help')),
-    'endlocal & set "snowflag=%snowflag%"',
-    'if "%snowflag%"=="help" goto help',
-    'if "%snowflag%"=="version" goto version',
-    `start "" ${command} %*`,
-    'exit /b %errorlevel%',
-    ':help',
-    ...helpLines.map(cmdEcho),
-    'exit /b 0',
-    ':version',
-    cmdEcho(`snow ${version}`),
-    'exit /b 0',
-    ''
-  ].join('\r\n')
+export function cmdShimText(command: string): string {
+  return ['@echo off', `start "" ${command} %*`, 'exit /b %errorlevel%', ''].join('\r\n')
 }
 
 function cmdShim(): string {
   const command = launcherParts()
     .map((part) => `"${part}"`)
     .join(' ')
-  return cmdShimText(command, app.getVersion())
+  return cmdShimText(command)
 }
 
 function shims(): Record<string, string> {
@@ -363,6 +328,11 @@ export function registerCliHandlers(): void {
   ipcMain.handle('hooks:pending', (): HooksResult | null => {
     const result = startupHooks
     startupHooks = null
+    return result
+  })
+  ipcMain.handle('cli:pendingPullRequest', (): GitPullRequestResult | null => {
+    const result = startupPullRequest
+    startupPullRequest = null
     return result
   })
 }

@@ -158,6 +158,77 @@ async function stagedDiff(
   }
 }
 
+export function pullRequestFor(cwd?: string): Promise<GitPullRequestResult> {
+  return withRepoLock(cwd, async (): Promise<GitPullRequestResult> => {
+    const git = gitFor(cwd)
+
+    let status: StatusResult
+    let remote: string | null
+    try {
+      ;[status, remote] = await Promise.all([git.status(), remoteName(cwd)])
+    } catch (error) {
+      return fail(error)
+    }
+
+    const branch = status.current
+    if (!branch) return { ok: false, error: 'HEAD is detached' }
+    if (!status.tracking) return { ok: false, error: 'Push the branch first' }
+    if (!remote) return { ok: false, error: 'No remote configured' }
+
+    let repo: URL | null
+    let target: { remote: string; branch: string } | null
+    let template: string
+    try {
+      const [rawUrl, resolved, configured] = await Promise.all([
+        git.raw(['remote', 'get-url', remote]),
+        defaultBranch(cwd, false, remote),
+        git.raw(['config', '--get', 'snow.pullRequestUrl']).catch(() => '')
+      ])
+      repo = webUrl(rawUrl)
+      target = resolved
+      template = configured.trim()
+    } catch (error) {
+      return fail(error)
+    }
+    if (!repo) return { ok: false, error: `Could not read a web URL from ${remote}` }
+    if (!target) return { ok: false, error: 'No default branch on remote' }
+    if (branch === target.branch) return { ok: false, error: 'Already on the default branch' }
+
+    const url = pullRequestUrl(repo, branch, target.branch, template)
+    if (!url) {
+      return {
+        ok: false,
+        error: `Snow does not know how to open a pull request on ${repo.hostname}`,
+        detail: [
+          `${repo.hostname} is not GitHub, GitLab, Bitbucket, or Azure DevOps, so snow has no URL`,
+          'shape for it. Teach it one for this repo:',
+          '',
+          '  git config snow.pullRequestUrl "https://host/org/repo/pr/new?from={branch}&to={base}"',
+          '',
+          '{branch}, {base}, and {repo} are substituted.'
+        ].join('\n')
+      }
+    }
+
+    if (!isExternalUrl(url)) {
+      return {
+        ok: false,
+        url,
+        error: 'Refusing to open a non-web pull request URL',
+        detail: [
+          'Snow only opens http and https URLs. This one came from:',
+          '',
+          '  git config --get snow.pullRequestUrl',
+          '',
+          url
+        ].join('\n')
+      }
+    }
+
+    return { ok: true, url }
+  }).catch(fail)
+}
+
 export function registerGitHandlers(): void {
   registerHistoryHandlers()
   registerWatchHandlers()
@@ -522,76 +593,7 @@ export function registerGitHandlers(): void {
     }).catch(fail)
   })
 
-  ipcMain.handle('git:openPullRequest', (_event, cwd?: string): Promise<GitPullRequestResult> =>
-    withRepoLock(cwd, async () => {
-      const git = gitFor(cwd)
-
-      let status: StatusResult
-      let remote: string | null
-      try {
-        ;[status, remote] = await Promise.all([git.status(), remoteName(cwd)])
-      } catch (error) {
-        return fail(error)
-      }
-
-      const branch = status.current
-      if (!branch) return { ok: false, error: 'HEAD is detached' }
-      if (!status.tracking) return { ok: false, error: 'Push the branch first' }
-      if (!remote) return { ok: false, error: 'No remote configured' }
-
-      let repo: URL | null
-      let target: { remote: string; branch: string } | null
-      let template: string
-      try {
-        const [rawUrl, resolved, configured] = await Promise.all([
-          git.raw(['remote', 'get-url', remote]),
-          defaultBranch(cwd, false, remote),
-          git.raw(['config', '--get', 'snow.pullRequestUrl']).catch(() => '')
-        ])
-        repo = webUrl(rawUrl)
-        target = resolved
-        template = configured.trim()
-      } catch (error) {
-        return fail(error)
-      }
-      if (!repo) return { ok: false, error: `Could not read a web URL from ${remote}` }
-      if (!target) return { ok: false, error: 'No default branch on remote' }
-      if (branch === target.branch) return { ok: false, error: 'Already on the default branch' }
-
-      const url = pullRequestUrl(repo, branch, target.branch, template)
-      if (!url) {
-        return {
-          ok: false,
-          error: `Snow does not know how to open a pull request on ${repo.hostname}`,
-          detail: [
-            `${repo.hostname} is not GitHub, GitLab, Bitbucket, or Azure DevOps, so snow has no URL`,
-            'shape for it. Teach it one for this repo:',
-            '',
-            '  git config snow.pullRequestUrl "https://host/org/repo/pr/new?from={branch}&to={base}"',
-            '',
-            '{branch}, {base}, and {repo} are substituted.'
-          ].join('\n')
-        }
-      }
-
-      if (!isExternalUrl(url)) {
-        return {
-          ok: false,
-          url,
-          error: 'Refusing to open a non-web pull request URL',
-          detail: [
-            'Snow only opens http and https URLs. This one came from:',
-            '',
-            '  git config --get snow.pullRequestUrl',
-            '',
-            url
-          ].join('\n')
-        }
-      }
-
-      return { ok: true, url }
-    }).catch(fail)
-  )
+  ipcMain.handle('git:openPullRequest', (_event, cwd?: string) => pullRequestFor(cwd))
 
   ipcMain.handle(
     'git:commit',

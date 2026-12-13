@@ -396,6 +396,13 @@ const cli = {
     const listener = (_e: IpcRendererEvent, request: BrowseRequest): void => callback(request)
     ipcRenderer.on('cli:browse', listener)
     return () => ipcRenderer.removeListener('cli:browse', listener)
+  },
+  pendingPullRequest: (): Promise<GitPullRequestResult | null> =>
+    ipcRenderer.invoke('cli:pendingPullRequest'),
+  onPullRequest: (callback: (result: GitPullRequestResult) => void): (() => void) => {
+    const listener = (_e: IpcRendererEvent, result: GitPullRequestResult): void => callback(result)
+    ipcRenderer.on('cli:pullRequest', listener)
+    return () => ipcRenderer.removeListener('cli:pullRequest', listener)
   }
 }
 

@@ -87,8 +87,8 @@ snow ~/code/api     # open a session there, saving it as a preset
 snow .              # same, for the current directory
 snow browse "<url>" # open an http(s) page in a browser tab
 snow browse "<url>" --split # ...or beside the session this was run from
-snow --help         # usage
-snow --version
+snow pr             # open this branch's pull request in a browser tab
+snow pr ~/code/api --split # ...for another folder, beside the session
 ```
 
 The folder is registered in `.snowconfig` the first time you point `snow` at
@@ -105,6 +105,14 @@ Windows, a URL containing `&` needs quotes that reach `snow` itself: write
 Bash needs nothing extra. With `--split`, run from one of snow's own terminals,
 the page opens as the split of that terminal's session instead, replacing any
 split it already had (a split already on that page is just focused); run from anywhere else it falls back to a tab.
+
+`snow pr` opens the pull request for the branch checked out in the current
+folder (or the folder given), exactly as the git panel's pull request button
+does: same forges, same `snow.pullRequestUrl` override. The branch must be
+pushed. Run from one of snow's terminals, the tab hangs under that session, and
+`--split` works as it does for `browse`. If the URL cannot be worked out, the
+reason shows in snow's window. A folder named `pr` still opens with `snow pr`
+when run from its parent.
 
 You do not have to install the command. Scoop, the `.deb`, and the snap put
 `snow` on your `PATH` themselves; every other build (the macOS `.dmg`, the
