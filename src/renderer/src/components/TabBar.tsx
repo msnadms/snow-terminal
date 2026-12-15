@@ -1,9 +1,8 @@
 import { Fragment, memo, useMemo, useState } from 'react'
 import ContextMenu from './ContextMenu'
 import { fileIcon } from '@renderer/fileIcons'
-import { repoColor } from '@renderer/repoColor'
 import type { SortList } from '@renderer/tabTree'
-import { useGitColors } from '@renderer/useGitColors'
+import { repoColor, useGroupPalette } from '@renderer/repoColor'
 import { usePointerSort } from '@renderer/usePointerSort'
 import type { CommandItem, SessionStatus, Tab } from '../appModel'
 import type { Preset } from '../useSnowconfig'
@@ -99,7 +98,7 @@ function TabBar({
   } | null>(null)
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
   const [toggledFamilies, setToggledFamilies] = useState<Set<number>>(new Set())
-  const lanes = useGitColors()?.lanes
+  const lanes = useGroupPalette()
 
   const sortPointerDown = usePointerSort((list, from, to, count) => {
     const target = sortListOf(list)

@@ -345,7 +345,10 @@ with `repoColor.ts`.
 `themeStore` and writes `term.options.theme`. `lanes` is the per-column git-graph palette: edge
 strokes take `lanes[parentCol]` and each node gets a gradient from the adjacent pair
 (`--grad-top`/`--grad-bottom`, set inline). With `.snowconfig`'s `gradients` off, both are equal and
-`git-graph-flat` kills the animation. Node color derives entirely from `lanes`.
+`git-graph-flat` kills the animation. Node color derives entirely from `lanes`. `git.groups` is the
+one optional key: never in `defaultTheme` (so `validateTheme` never reports it missing, and no file is
+written with it), dropped by `mergeGit` when empty or invalid, and refused by `validateTheme` only when
+present and not a non-empty hex list. It colors workspace tab groups (see _Workspace tab groups_).
 
 ### `.snowignore`
 
@@ -1439,15 +1442,19 @@ Grouping is **enforced, not merely drawn**: `regroupTabs` pulls every root of on
 first of that workspace. It is a **derived** order (inside `tabTree`), not a `setTabs` correction, so
 it cannot loop. Roots with **no** workspace keep their place.
 
-The color is `repoColor(key, lanes)` — an FNV hash of the normalized root into `git.lanes`. Hashing
-alone is not enough (with four repos in an eight-lane palette a collision is likelier than not), so the
-hash is the _preference_: `repoColor` remembers what it handed out and gives a new repo the **free lane
-furthest in OKLab from every color in use**, walking from the hashed index. Distance rather than
-inequality is the test, because hue-ordered palettes put the near-duplicate next door. When the winning
-lane scores below `laneSeparation`, snow leaves the palette and searches OKLCH hue rotations crossed
-with a ±0.1 lightness shift around the lane's own chroma, keeping the invented color in the theme's
-register. The memo is a module singleton keyed on the palette, so `TabBar` and `WorkflowManager` read
-one assignment; a theme switch resets it.
+The color is `repoColor(key, palette)` — an FNV hash of the normalized root into the **group
+palette** from `useGroupPalette` (`themeGroupPalette`): the theme's optional `git.groups`, taken
+verbatim, or else `git.lanes` plus the `syntax` colors with near-greys dropped. `git.lanes` alone is a
+graph palette, often a rainbow whose red and green are the theme's danger and success, so a theme
+whose lanes clash as tab tints sets `groups`. Hashing alone is not enough (with four repos in an
+eight-color palette a collision is likelier than not), so the hash is the _preference_: `repoColor`
+remembers what it handed out and gives a new repo the **free color furthest in OKLab from every color
+in use**, walking from the hashed index. Distance rather than inequality is the test, because
+hue-ordered palettes put the near-duplicate next door. Only once every palette color is taken does it
+invent one, and only by shifting a palette color's lightness in ±0.08 steps across `lightnessRange` —
+never its hue, which is what made earlier versions pick colors the theme never uses. A variant already
+handed out is skipped, so a color repeats only once every step of every palette color is taken. The memo is a module singleton keyed on the
+palette, so `TabBar`, `HomePage` and `WorkflowManager` read one assignment; a theme switch resets it.
 
 ### Multi-repo git view
 

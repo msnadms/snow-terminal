@@ -35,6 +35,7 @@ export interface GitColors {
   diffHover: string
   diffSelection: string
   lanes: string[]
+  groups?: string[]
 }
 
 export interface UiColors {
@@ -223,13 +224,30 @@ export function validateTheme(raw: unknown): ThemeCheck {
     }
   }
 
+  const git = source.git as Record<string, unknown> | undefined
+  const groups = git && typeof git === 'object' ? git.groups : undefined
+  if (
+    groups !== undefined &&
+    !(
+      Array.isArray(groups) &&
+      groups.length > 0 &&
+      groups.every((v) => typeof v === 'string' && hexColor.test(v.trim()))
+    )
+  )
+    errors.push('git.groups is not a list of hex colors')
+
   return { errors, missing }
 }
 
 function mergeGit(raw: unknown): GitColors {
   const { lanes, ...base } = defaultTheme.git
   const g = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  return { ...mergeColors(g, base), lanes: laneList(g.lanes, lanes) }
+  const groups = laneList(g.groups, [])
+  return {
+    ...mergeColors(g, base),
+    lanes: laneList(g.lanes, lanes),
+    ...(groups.length > 0 ? { groups } : {})
+  }
 }
 
 function readTheme(): ThemeResult {

@@ -1,11 +1,32 @@
+import { useMemo } from 'react'
 import { distance, toHex, toLab, type Lab } from '@renderer/color'
 import { normalizePath } from '@renderer/format'
+import { useTheme, type Theme } from '@renderer/themeStore'
 import { fallbackLanes } from '@renderer/useGitColors'
 
-const laneSeparation = 0.1
-const hueSteps = 24
-const lightnessShifts = [0, 0.1, -0.1]
+const neutralChroma = 0.03
+const lightnessStep = 0.08
 const lightnessRange = [0.38, 0.92]
+
+function distinctColors(colors: string[]): string[] {
+  const keys = colors.map((color) => color.trim().toLowerCase())
+  return colors.filter((_, i) => toLab(keys[i]) && keys.indexOf(keys[i]) === i)
+}
+
+function chromatic(color: string): boolean {
+  const lab = toLab(color)
+  return !!lab && Math.hypot(lab[1], lab[2]) > neutralChroma
+}
+
+export function themeGroupPalette(theme: Pick<Theme, 'git' | 'syntax'>): string[] {
+  if (theme.git.groups?.length) return distinctColors(theme.git.groups)
+  return distinctColors([...theme.git.lanes, ...Object.values(theme.syntax)]).filter(chromatic)
+}
+
+export function useGroupPalette(): string[] | undefined {
+  const theme = useTheme()
+  return useMemo(() => (theme ? themeGroupPalette(theme) : undefined), [theme])
+}
 
 function hash(key: string): number {
   let value = 2166136261
@@ -24,19 +45,11 @@ function variants(hex: string): string[] {
   const color = toLab(hex)
   if (!color) return []
   const [lightness, a, b] = color
-  const chroma = Math.hypot(a, b)
-  const hue = Math.atan2(b, a)
   const [floor, ceiling] = lightnessRange
-  return Array.from({ length: hueSteps - 1 }, (_, step) => {
-    const turned = hue + ((step + 1) * 2 * Math.PI) / hueSteps
-    return lightnessShifts.map((shift) =>
-      toHex([
-        Math.min(ceiling, Math.max(floor, lightness + shift)),
-        chroma * Math.cos(turned),
-        chroma * Math.sin(turned)
-      ])
-    )
-  }).flat()
+  const steps = Math.ceil((ceiling - floor) / lightnessStep)
+  return Array.from({ length: steps }, (_, i) => (i + 1) * lightnessStep)
+    .flatMap((shift) => [shift, -shift])
+    .map((shift) => toHex([Math.min(ceiling, Math.max(floor, lightness + shift)), a, b]))
 }
 
 function separation(candidate: string, taken: Lab[]): number {
@@ -64,12 +77,12 @@ function furthest(candidates: string[], taken: Lab[]): { color: string; score: n
 
 function claim(palette: string[], preferred: number, taken: Lab[]): string {
   const order = palette.map((_, offset) => palette[(preferred + offset) % palette.length])
-  const free = order.filter((lane) => !assigned?.used.has(lane))
-  const lane = furthest(free.length > 0 ? free : [palette[preferred]], taken)
-  if (!lane) return palette[preferred]
-  if (lane.score >= laneSeparation) return lane.color
-  const turned = furthest(variants(lane.color), taken)
-  return turned && turned.score > lane.score ? turned.color : lane.color
+  const unused = (color: string): boolean => !assigned?.used.has(color)
+  const free = order.filter(unused)
+  const shifted = free.length > 0 ? [] : order.flatMap(variants)
+  const fresh = shifted.filter(unused)
+  const candidates = free.length > 0 ? free : fresh.length > 0 ? fresh : shifted
+  return furthest(candidates, taken)?.color ?? palette[preferred]
 }
 
 export function repoColor(path: string, lanes?: string[]): string {

@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { basename } from '../format'
 import type { PresetGroup } from '../presetGroups'
 import { projectIcon, projectLabel, type ChildIcon, type ProjectShape } from '../projectIcons'
-import { repoColor } from '../repoColor'
-import { useGitColors } from '../useGitColors'
+import { repoColor, useGroupPalette } from '../repoColor'
 import type { Preset } from '../useSnowconfig'
 import AddPresetDialog from './AddPresetDialog'
 import ContextMenu from './ContextMenu'
@@ -157,7 +156,7 @@ function HomePage({
     setSetup(presets[index] ?? null)
   }
 
-  const lanes = useGitColors()?.lanes
+  const lanes = useGroupPalette()
 
   const groupOffsets = groups.reduce<number[]>(
     (offsets, group, i) => [...offsets, offsets[i] + group.entries.length],

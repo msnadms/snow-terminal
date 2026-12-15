@@ -5,7 +5,7 @@ type ThemeResult = Awaited<ReturnType<typeof window.api.theme.get>>
 export type Theme = ThemeResult['theme']
 export type GitColors = Theme['git']
 
-const cssVars: Record<Exclude<keyof GitColors, 'lanes'>, string> = {
+const cssVars: Record<Exclude<keyof GitColors, 'lanes' | 'groups'>, string> = {
   background: '--git-bg',
   panelBackground: '--git-panel-bg',
   border: '--git-border',

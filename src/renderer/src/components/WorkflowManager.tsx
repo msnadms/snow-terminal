@@ -9,7 +9,7 @@ import WorkflowSessionsSection from './WorkflowSessionsSection'
 import type { SessionStatus } from '@renderer/agentStatus'
 import { failureOf, type Failure } from '@renderer/format'
 import { useGitAction } from '@renderer/useGitAction'
-import { useGitColors } from '@renderer/useGitColors'
+import { useGroupPalette } from '@renderer/repoColor'
 import { useMediaQuery } from '@renderer/useMediaQuery'
 import { useRepoOrder } from '@renderer/useRepoOrder'
 import { useWorkflowOverview } from '@renderer/useWorkflowOverview'
@@ -97,7 +97,7 @@ function WorkflowManager({
   const [workflowMenu, setWorkflowMenu] = useState<WorkflowMenu | null>(null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const isNarrow = useMediaQuery(narrowWorkspaceQuery)
-  const lanes = useGitColors()?.lanes
+  const lanes = useGroupPalette()
   const sessionDirectoryKey = useMemo(
     () =>
       [...new Set(openSessions.map((session) => session.dir).filter((dir): dir is string => !!dir))]
