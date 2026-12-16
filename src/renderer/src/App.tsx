@@ -12,6 +12,7 @@ import ResizeHandle from './components/ResizeHandle'
 import PanelRestore from './components/PanelRestore'
 import Tour from './components/Tour'
 import WorkflowManager from './components/WorkflowManager'
+import ReviewQueue from './components/ReviewQueue'
 import WorkingDiffView from './components/WorkingDiffView'
 import FailureDialog from './components/FailureDialog'
 import PaneBoundary from './components/PaneBoundary'
@@ -81,6 +82,7 @@ import {
 
 const GIT_MIN = 220
 const GIT_COLLAPSE = 120
+const reviewBrowserId = 0
 
 function App(): React.JSX.Element {
   const [tabs, setTabs] = useState<Tab[]>([])
@@ -865,6 +867,12 @@ function App(): React.JSX.Element {
     setActiveId('workflows')
   }, [])
 
+  const openReviews = useCallback((): void => {
+    setActiveId('reviews')
+  }, [])
+
+  const openLooseUrl = useCallback((url: string): void => openUrl(url, null), [openUrl])
+
   const sortTabs = useCallback((list: SortList, from: number, to: number, count: number): void => {
     setTabs((prev) => sortTree(tabTree(prev, groupKeyRef.current), list, from, to, count) ?? prev)
   }, [])
@@ -906,7 +914,8 @@ function App(): React.JSX.Element {
           )
         }
       : undefined,
-    openWorkflows
+    openWorkflows,
+    openReviews
   })
 
   usePresetDigitKeybind(
@@ -964,6 +973,7 @@ function App(): React.JSX.Element {
               onAdd={addDefaultSession}
               onOpenBrowser={openBlankBrowser}
               onOpenWorkflows={openWorkflows}
+              onOpenReviews={openReviews}
               onSplit={splitActiveBlank}
               presets={visiblePresets}
               onSplitWithPreset={splitActive}
@@ -1007,6 +1017,14 @@ function App(): React.JSX.Element {
                   openSessions={openSessions}
                   workspaceOrder={workspaceOrder}
                   onWorkspaceOrderChange={setWorkspaceOrder}
+                />
+              </PaneBoundary>
+              <PaneBoundary label="Reviews" active={activeId === 'reviews'}>
+                <ReviewQueue
+                  active={activeId === 'reviews'}
+                  browserId={reviewBrowserId}
+                  savedWidth={layout.reviewWidth}
+                  onOpenUrl={openLooseUrl}
                 />
               </PaneBoundary>
               {mountedTabs.map((tab) => {

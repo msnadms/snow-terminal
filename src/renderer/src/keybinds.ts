@@ -10,6 +10,7 @@ export type KeybindAction =
   | 'runCommand'
   | 'switchRepo'
   | 'openWorkflows'
+  | 'openReviews'
   | 'focusCommit'
   | 'aiCommit'
   | 'pushRemote'
@@ -29,6 +30,7 @@ export const defaultKeybinds: Record<KeybindAction, string> = {
   runCommand: 'Mod+Shift+Q',
   switchRepo: 'Mod+Shift+?',
   openWorkflows: 'Mod+Shift+O',
+  openReviews: 'Mod+Shift+E',
   focusCommit: 'Mod+Shift+M',
   aiCommit: 'Mod+Shift+Enter',
   pushRemote: 'Mod+Shift+P',

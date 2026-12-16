@@ -7,7 +7,7 @@ import { statusRank, tabStatusFrom, type AgentDir, type SessionStatus } from './
 
 export type { SessionStatus } from './agentStatus'
 
-export type ActiveId = number | 'home' | 'workflows'
+export type ActiveId = number | 'home' | 'workflows' | 'reviews'
 export type AppPage = Extract<ActiveId, string>
 
 export type Split =

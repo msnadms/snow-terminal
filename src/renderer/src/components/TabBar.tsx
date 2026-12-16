@@ -4,7 +4,7 @@ import { fileIcon } from '@renderer/fileIcons'
 import type { SortList } from '@renderer/tabTree'
 import { repoColor, useGroupPalette } from '@renderer/repoColor'
 import { usePointerSort } from '@renderer/usePointerSort'
-import type { CommandItem, SessionStatus, Tab } from '../appModel'
+import type { ActiveId, CommandItem, SessionStatus, Tab } from '../appModel'
 import type { Preset } from '../useSnowconfig'
 
 export type BarTab = { id: number; kind: Tab['kind'] }
@@ -13,13 +13,13 @@ export type BarSegment = { group: string | null; color: string | null; families:
 
 interface TabBarProps {
   segments: BarSegment[]
-  activeId: number | 'home' | 'workflows'
+  activeId: ActiveId
   labels: Record<number, string>
   statuses: Record<number, SessionStatus>
   commands: CommandItem[]
   running: Record<string, number>
   presets: Preset[]
-  onSelect: (id: number | 'home' | 'workflows') => void
+  onSelect: (id: ActiveId) => void
   onClose: (id: number) => void
   onCloseGroup: (ids: number[]) => void
   onAddGroup: (preset: Preset) => void
@@ -28,6 +28,7 @@ interface TabBarProps {
   onAdd: () => void
   onOpenBrowser: () => void
   onOpenWorkflows: () => void
+  onOpenReviews: () => void
   onSplit: () => void
   onSplitWithPreset: (preset: Preset) => void
   onSplitWithBrowser: () => void
@@ -71,6 +72,7 @@ function TabBar({
   onAdd,
   onOpenBrowser,
   onOpenWorkflows,
+  onOpenReviews,
   onSplit,
   onSplitWithPreset,
   onSplitWithBrowser,
@@ -316,6 +318,13 @@ function TabBar({
         title="Workspaces"
       >
         {'\u{f52e}'}
+      </button>
+      <button
+        className={`tab-workflows tab-reviews${activeId === 'reviews' ? ' tab-active' : ''}`}
+        onClick={onOpenReviews}
+        title="Reviews"
+      >
+        {'\u{f407}'}
       </button>
       <div
         className="tab-list"

@@ -306,6 +306,58 @@ names so an overview reload does not re-ask, and re-asks every minute and on win
 units come from `pullRequestUnits` (`pullRequestText.ts`): a closed or merged pull request collapses to
 its number. Clicking opens the pull request in a browser tab.
 
+#### Review queue
+
+The **Reviews** page (`ActiveId` `'reviews'`, opened from the tab bar or `openReviews`, `Mod+Shift+E` —
+not `Mod+Shift+R`, which Electron's default menu still binds to Force Reload, and a menu accelerator
+fires even while focus is in an embedded page snow's capture listener never sees)
+lists the pull requests waiting on your review across every forge snow knows about, beside one embedded
+browser that clicking a row navigates (`browser:navigate`), so stepping through the queue (click, or
+`j`/`k`/arrows while the list has focus) never opens tabs. Like the workspace manager it is a singleton
+mounted for the app's life that polls only while showing. Its browser uses the fixed id `0`, which no
+tab id ever takes. The list's width is `.snowconfig` `layout.reviewWidth`.
+
+`reviews:list` (`reviewQueue.ts`) finds its sources itself: the registry's repos plus every preset
+`cwd`, each through `discoveryState` (so a parent folder contributes its child repos), then each
+repo's remote through `reviewSourcesOf` (`reviewItems.ts`): one GitHub source per host, one Azure
+source per organization, preferring an https remote as the credential URL. An organization is
+`azureOrganization` (`org.visualstudio.com` and `dev.azure.com/org` are one), which also keys every
+Azure item, so an org cloned both ways neither sweeps twice nor lists each pull request twice. Sources
+cache for five minutes and each source's result for `queueTtlMs` (`errorTtlMs` when it carries an
+error, so one unreachable host costs a retry every few seconds rather than disabling the cache for
+every source); the Refresh button forces both. The row menu hides the browser view while open, since
+the native view draws over any DOM menu that strays past the list.
+
+**GitHub** is one `gh api graphql` per host with two searches: `user-review-requested:@me` (direct)
+and `review-requested:@me` (which adds team requests). A hit only in the second is a team request,
+labelled with the requested teams. A request disappears once answered, so every GitHub item waits.
+**Azure DevOps** goes through `withAzureToken` (`pullRequests.ts`, the same token chain and
+retry-once-on-a-cached-token as `pr:status`): `connectionData` for your id, `teams?$mine=true` for
+your teams (each held per organization for the process lifetime once it succeeds, and dropped by
+Refresh; a teams call that fails — a PAT without the team scope — still lists direct requests and
+adds a `Team requests unavailable` note rather than silently dropping team requests), then one org-level `git/pullrequests?searchCriteria.reviewerId=` per id, deduped. A
+direct request waits until your vote is non-zero; a team request until the group's vote is, or you
+voted. Your vote on a group's behalf (`votedFor`) is not a direct request. Pull requests you created
+are skipped. Teams only: other group memberships (the Graph API) are not followed. Each source fails
+alone and renders as a muted note under the list.
+
+Seen state lives in `~/.config/snow/reviews.json` (`{ seen: { [key]: { headSha, at } } }`, capped to
+the newest 500), the usual config lifecycle: `reviews:markSeen` writes, the watcher broadcasts
+`reviews:seenChanged`. A row is new until opened and **updated** once its head commit moves past the
+one you opened. Seen state only marks rows, it never orders them: rows sort by `activityAt` alone, so
+opening one does not move it under the pointer. `activityAt` is an ISO string normalized on both
+forges so they compare as one list: GitHub's `updatedAt`, and for Azure (whose pull request list has
+no update time) the later of `creationDate` and the newest iteration's `createdDate` — the last push.
+That needs one iterations call per pull request, cached on key + head commit (`lastPushes`), so it is
+paid only when the head moves; a failed call falls back to `creationDate` and is not cached. `reviewModel.ts` holds the pure sectioning (you,
+teams, already reviewed, collapsed by default) and keyboard stepping.
+
+With `SNOW_REVIEW_MOCK` set in an unpackaged build, every sweep also appends `mockReviews()`
+(`reviewMock.ts`): raw Azure DevOps and GitHub fixtures run through the real parsers, one per
+queue state (direct, voted, team, group-voted, voted on a group's behalf, your own), rows opening
+`data:` fixture pages instead of real hosts, a draft whose head commit rotates every two minutes, and
+one source error. It adds to the real sources rather than replacing them.
+
 ## User config
 
 All config lives in `~/.config/snow/` (`$XDG_CONFIG_HOME/snow/` when set); `configDir()` in
@@ -401,7 +453,7 @@ Entries missing a string `name`/`cwd` are dropped; a leading `~` in `cwd` expand
   invocation via `activeCommitAgent()`.
 - `gradients` — boolean (default true), passed to `GitPanel`.
 - `theme` — active theme base filename, read back by `theme.ts` via `activeThemeName()`.
-- `layout` — `{ gitWidth?, gitCollapsed?, bottomHeight?, bottomCollapsed? }`, persisted pane sizes.
+- `layout` — `{ gitWidth?, gitCollapsed?, bottomHeight?, bottomCollapsed?, reviewWidth? }`, persisted pane sizes.
 - `externalProtocols` — schemes the embedded browser may open without asking (see _Embedded browser_),
   each either origin-scoped (`"https://app.slack.com slack:"`, what **Always open** writes through
   `approveExternalProtocol`) or bare (`"slack:"`, any origin, hand-edited). `externalProtocolEntry`
@@ -499,7 +551,7 @@ falls through to the terminal untouched.
 
 Named actions: `newTab`, `closeTab`, `nextTab`/`prevTab` (defaults `Mod+Shift+}`/`{` — the _shifted_
 characters, since `e.key` reports `}`), `newSplit`, `diffSplit`, `runCommand` (toggles
-`commandItems[0]`), `switchRepo`, `openWorkflows`, `focusCommit` (resolved by `.actionbar-input`),
+`commandItems[0]`), `switchRepo`, `openWorkflows`, `openReviews`, `focusCommit` (resolved by `.actionbar-input`),
 `pushRemote` (registered inside **`ActionBar`**, since `ahead`/`sync` live there; handler undefined
 unless `ahead > 0` or `!tracking`), `searchFiles` (`Mod+;`, Visual Studio's binding: switches the panel to Files and focuses its
 search box).

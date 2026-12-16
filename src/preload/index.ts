@@ -24,6 +24,7 @@ import type {
 import type { BrowserBounds, BrowserState } from '../main/browser'
 import type { WorkflowList, WorkflowOverview, WorkflowResult } from '../main/workflowTypes'
 import type { PullRequestStatus } from '../main/pullRequestTypes'
+import type { ReviewQueueResult, ReviewSeenMap } from '../main/reviewTypes'
 import type { ThemeResult } from '../main/theme'
 import type { ThemeInstallResult } from '../main/themeInstall'
 import type { AgentsResult } from '../main/agents'
@@ -281,6 +282,18 @@ const pullRequests = {
     ipcRenderer.invoke('pr:status', cwd, branches)
 }
 
+const reviews = {
+  list: (force?: boolean): Promise<ReviewQueueResult> => ipcRenderer.invoke('reviews:list', force),
+  seen: (): Promise<ReviewSeenMap> => ipcRenderer.invoke('reviews:seen'),
+  markSeen: (key: string, headSha: string): Promise<void> =>
+    ipcRenderer.invoke('reviews:markSeen', key, headSha),
+  onSeenChanged: (callback: (seen: ReviewSeenMap) => void): (() => void) => {
+    const listener = (_e: IpcRendererEvent, seen: ReviewSeenMap): void => callback(seen)
+    ipcRenderer.on('reviews:seenChanged', listener)
+    return () => ipcRenderer.removeListener('reviews:seenChanged', listener)
+  }
+}
+
 const theme = {
   get: (): Promise<ThemeResult> => ipcRenderer.invoke('theme:get'),
   list: (): Promise<string[]> => ipcRenderer.invoke('theme:list'),
@@ -416,6 +429,7 @@ const api = {
   project,
   workflow,
   pullRequests,
+  reviews,
   theme,
   snowignore,
   snowconfig,

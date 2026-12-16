@@ -135,22 +135,55 @@ function azureCliToken(): Promise<string | null> {
 
 async function azureToken(
   cwd: string,
-  repo: AzureRepo,
+  origin: string,
   remote: string
 ): Promise<{ token: string; cached: boolean } | null> {
-  const cached = azureTokens.get(repo.origin)
+  const cached = azureTokens.get(origin)
   if (cached) return { token: cached, cached: true }
-  const host = new URL(repo.origin).hostname
+  const host = new URL(origin).hostname
   const token =
     process.env.AZURE_DEVOPS_EXT_PAT?.trim() ||
     (await credentialManagerToken(cwd, remote, host)) ||
     (await azureCliToken())
   if (!token) return null
-  azureTokens.set(repo.origin, token)
+  azureTokens.set(origin, token)
   return { token, cached: false }
 }
 
-async function azureGet(url: string, token: string): Promise<unknown> {
+export type AzureSignedIn<T> = { ok: true; value: T } | { ok: false; error: string; detail: string }
+
+export async function withAzureToken<T>(
+  cwd: string,
+  origin: string,
+  remote: string,
+  run: (token: string) => Promise<T>
+): Promise<AzureSignedIn<T>> {
+  const refused = {
+    ok: false as const,
+    error: 'Azure DevOps refused the sign-in',
+    detail: azureSignIn
+  }
+  const first = await azureToken(cwd, origin, remote)
+  if (!first) return { ok: false, error: 'Not signed in to Azure DevOps', detail: azureSignIn }
+  try {
+    return { ok: true, value: await run(first.token) }
+  } catch (error) {
+    if (!(error instanceof AuthError)) throw error
+    azureTokens.delete(origin)
+    if (!first.cached) return refused
+  }
+  const fresh = await azureToken(cwd, origin, remote)
+  if (!fresh) return { ok: false, error: 'Not signed in to Azure DevOps', detail: azureSignIn }
+  try {
+    return { ok: true, value: await run(fresh.token) }
+  } catch (error) {
+    if (!(error instanceof AuthError)) throw error
+    azureTokens.delete(origin)
+    return refused
+  }
+}
+
+export async function azureGet(url: string, token: string): Promise<unknown> {
   const response = await net.fetch(url, {
     headers: { Authorization: authorization(token), Accept: 'application/json' },
     redirect: 'manual',
@@ -194,11 +227,11 @@ async function azurePull(
   )
 }
 
-const azureSignIn = [
+export const azureSignIn = [
   'snow reads Azure DevOps with an AZURE_DEVOPS_EXT_PAT environment variable when one is set, which',
   'overrides everything else, then the credential git already uses for this remote (Git Credential',
   'Manager), then the Azure CLI (az login). Clear or renew the variable if it holds a stale token;',
-  'otherwise push or fetch once from a terminal to sign in, then reopen the Workspaces tab.'
+  'otherwise push or fetch once from a terminal to sign in, then look again.'
 ].join('\n')
 
 async function azurePulls(
@@ -236,13 +269,13 @@ async function azureStatus(
   remote: string,
   branches: string[]
 ): Promise<PullRequestStatus> {
-  const first = await azureToken(cwd, repo, remote)
+  const first = await azureToken(cwd, repo.origin, remote)
   if (!first) return notSignedIn
 
   let { pulls, failure } = await azurePulls(repo, branches, first.token)
   if (failure instanceof AuthError && first.cached) {
     azureTokens.delete(repo.origin)
-    const fresh = await azureToken(cwd, repo, remote)
+    const fresh = await azureToken(cwd, repo.origin, remote)
     if (!fresh) return notSignedIn
     const retry = await azurePulls(repo, branches, fresh.token)
     pulls = retry.pulls
@@ -268,7 +301,7 @@ async function azureStatus(
   return { supported: true, pulls }
 }
 
-function gh(args: string[]): Promise<string> {
+export function gh(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       'gh',

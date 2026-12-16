@@ -25,6 +25,7 @@ export interface Layout {
   gitCollapsed?: boolean
   bottomHeight?: number
   bottomCollapsed?: boolean
+  reviewWidth?: number
 }
 
 export interface WorktreeSetup {
@@ -247,6 +248,8 @@ function coerceLayout(value: unknown): Layout {
     result.bottomHeight = o.bottomHeight
   const bottomCollapsed = validateBooleanField(o, 'bottomCollapsed')
   if (bottomCollapsed !== null) result.bottomCollapsed = bottomCollapsed
+  if (typeof o.reviewWidth === 'number' && Number.isFinite(o.reviewWidth))
+    result.reviewWidth = o.reviewWidth
   return result
 }
 
@@ -392,6 +395,10 @@ function readSnowconfig(): SnowconfigResult {
     path: file,
     error
   }
+}
+
+export function presetDirs(): string[] {
+  return rawConfig().presets.map((preset) => expandHome(preset.cwd))
 }
 
 export function activeThemeName(): string {

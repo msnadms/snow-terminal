@@ -14,6 +14,7 @@ import { registerGitHandlers, disposeGitWatchers } from './git'
 import { registerWorkflowHandlers } from './workflow'
 import { registerWorktreeSetupHandlers } from './worktreeSetup'
 import { registerPullRequestHandlers } from './pullRequests'
+import { disposeReviewWatcher, registerReviewHandlers } from './reviewQueue'
 import { initRegistry, disposeRegistryWatcher } from './registry'
 import { registerThemeHandlers, disposeThemeWatcher } from './theme'
 import { registerSnowignoreHandlers, disposeSnowignoreWatcher } from './snowignore'
@@ -103,6 +104,7 @@ app.whenReady().then(() => {
   registerWorkflowHandlers()
   registerWorktreeSetupHandlers()
   registerPullRequestHandlers()
+  registerReviewHandlers()
   registerThemeHandlers()
   registerSnowignoreHandlers()
   registerSnowconfigHandlers()
@@ -132,6 +134,7 @@ app.on('will-quit', () => {
   disposeGitWatchers()
   disposeFileWatchers()
   disposeRegistryWatcher()
+  disposeReviewWatcher()
   disposeThemeWatcher()
   disposeSnowignoreWatcher()
   disposeSnowconfigWatcher()
