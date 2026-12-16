@@ -19,6 +19,13 @@ describe('mockReviews', () => {
     })
     expect(byNumber.get(106)).toMatchObject({ draft: true, waiting: true })
     expect(byNumber.has(107)).toBe(false)
+    expect(byNumber.get(108)).toMatchObject({
+      requests: [{ kind: 'team', team: 'Code Reviewers' }],
+      waiting: true
+    })
+    expect(byNumber.has(109)).toBe(false)
+    expect(byNumber.has(110)).toBe(false)
+    expect(byNumber.has(111)).toBe(false)
     expect(byNumber.get(42)?.requests).toEqual([{ kind: 'team', team: 'frontend' }])
     expect(byNumber.get(43)).toMatchObject({ draft: true, checks: 'failed' })
     expect(errors).toHaveLength(1)

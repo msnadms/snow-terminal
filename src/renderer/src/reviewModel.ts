@@ -27,8 +27,8 @@ function sectionOf(item: ReviewItem): ReviewSectionKey {
 }
 
 const sectionTitles: Record<ReviewSectionKey, string> = {
-  you: 'Requested from you',
-  teams: 'Requested from your teams',
+  you: 'Waiting on you',
+  teams: 'Waiting on your teams',
   reviewed: 'Already reviewed'
 }
 

@@ -143,6 +143,26 @@ export function projectIdOf(pull: Json): string | null {
   return /^[0-9a-f-]{36}$/i.test(id) ? id : null
 }
 
+export function detailKey(pull: Json): string | null {
+  const head = text(record(pull.lastMergeSourceCommit)?.commitId)
+  if (typeof pull.pullRequestId !== 'number' || !head) return null
+  const votes = (Array.isArray(pull.reviewers) ? pull.reviewers : [])
+    .map(record)
+    .filter((reviewer): reviewer is Json => reviewer !== null)
+    .map((reviewer) => `${text(reviewer.id)}=${String(reviewer.vote)}`)
+    .sort()
+    .join(',')
+  const merge = text(record(pull.lastMergeCommit)?.commitId)
+  return [
+    pull.pullRequestId,
+    head,
+    merge,
+    text(pull.mergeStatus),
+    pull.isDraft === true,
+    votes
+  ].join('|')
+}
+
 export function summarize(
   repo: AzureRepo,
   pull: Json,

@@ -3,6 +3,7 @@ import { ipcMain, net } from 'electron'
 import {
   authorization,
   azureRepoOf,
+  detailKey,
   evaluationsUrl,
   listOf,
   openThreads,
@@ -19,7 +20,7 @@ import { boundedCache } from './cache'
 import { errorText, gitFor, remoteName } from './gitCore'
 import { githubPulls, githubRepoOf, pullsQuery, pullsVariables, type GithubRepo } from './github'
 import { webUrl } from './forge'
-import type { PullRequestStatus, PullRequestSummary } from './pullRequestTypes'
+import type { PullRequestCheck, PullRequestStatus, PullRequestSummary } from './pullRequestTypes'
 
 const statusTtlMs = 45_000
 const requestTimeoutMs = 15_000
@@ -27,9 +28,18 @@ const credentialTimeoutMs = 15_000
 const maxBranches = 50
 const githubBatch = 25
 const azureConcurrency = 4
+const detailTtlMs = 5 * 60_000
+const closedTtlMs = 2 * 60_000
+const maxAzureBranches = 512
 const azureDevOpsResource = '499b84ac-1321-427f-aa17-267ca6b5a6ee'
 
 class AuthError extends Error {}
+
+class ForbiddenError extends Error {}
+
+export function azureDenied(error: unknown): boolean {
+  return error instanceof ForbiddenError || error instanceof AuthError
+}
 
 const unsupported: PullRequestStatus = { supported: false, pulls: {} }
 const statusCache = boundedCache<{ at: number; status: Promise<PullRequestStatus> }>(64)
@@ -184,6 +194,13 @@ export async function withAzureToken<T>(
 }
 
 export async function azureGet(url: string, token: string): Promise<unknown> {
+  return (await azureGetPage(url, token)).body
+}
+
+export async function azureGetPage(
+  url: string,
+  token: string
+): Promise<{ body: unknown; continuation: string | null }> {
   const response = await net.fetch(url, {
     headers: { Authorization: authorization(token), Accept: 'application/json' },
     redirect: 'manual',
@@ -193,13 +210,38 @@ export async function azureGet(url: string, token: string): Promise<unknown> {
   if (status === 0 || status === 203 || status === 401 || (status >= 300 && status < 400))
     throw new AuthError(`Azure DevOps answered ${status}`)
   if (status === 403)
-    throw new Error(
+    throw new ForbiddenError(
       'Azure DevOps answered 403: the signed-in account may not read pull requests in this repository'
     )
   if (!response.ok) throw new Error(`Azure DevOps answered ${status}`)
   if (!(response.headers.get('content-type') ?? '').includes('application/json'))
     throw new AuthError('Azure DevOps answered with a sign-in page')
-  return response.json()
+  const continuation = response.headers.get('x-ms-continuationtoken')
+  return { body: await response.json(), continuation: continuation || null }
+}
+
+type AzurePull = NonNullable<ReturnType<typeof pickPull>>
+
+interface AzureDetails {
+  key: string
+  at: number
+  checks: PullRequestCheck[]
+}
+
+const azureDetails = boundedCache<AzureDetails>(maxAzureBranches)
+const azureClosed = boundedCache<{ at: number; pull: AzurePull | null }>(maxAzureBranches)
+
+async function closedPull(
+  repo: AzureRepo,
+  branch: string,
+  branchKey: string,
+  token: string
+): Promise<AzurePull | null> {
+  const cached = azureClosed.get(branchKey)
+  if (cached && Date.now() - cached.at < closedTtlMs) return cached.pull
+  const pull = pickPull(listOf(await azureGet(pullsUrl(repo, branch, 'all'), token)))
+  if (!pull || pull.status !== 'active') azureClosed.set(branchKey, { at: Date.now(), pull })
+  return pull
 }
 
 async function azurePull(
@@ -207,24 +249,37 @@ async function azurePull(
   branch: string,
   token: string
 ): Promise<PullRequestSummary | null> {
+  const branchKey = [repo.origin, repo.project, repo.repository, branch].join('\0')
   const pull =
     pickPull(listOf(await azureGet(pullsUrl(repo, branch, 'active'), token))) ??
-    pickPull(listOf(await azureGet(pullsUrl(repo, branch, 'all'), token)))
+    (await closedPull(repo, branch, branchKey, token))
   if (!pull) return null
   const state = pullState(pull)
   if (state !== 'active' && state !== 'draft') return summarize(repo, pull, null, null)
+  azureClosed.delete(branchKey)
+  const key = detailKey(pull)
+  const cached = azureDetails.get(branchKey)
+  const reused = key && cached?.key === key && Date.now() - cached.at < detailTtlMs ? cached : null
   const id = pull.pullRequestId as number
   const projectId = projectIdOf(pull)
-  const [threads, evaluations] = await Promise.allSettled([
+  const [threadsBody, evaluated] = await Promise.allSettled([
     azureGet(threadsUrl(repo, id), token),
-    projectId ? azureGet(evaluationsUrl(repo, projectId, id), token) : Promise.reject()
+    reused
+      ? Promise.resolve(reused.checks)
+      : projectId
+        ? azureGet(evaluationsUrl(repo, projectId, id), token).then((body) =>
+            policyChecks(listOf(body))
+          )
+        : Promise.reject()
   ])
-  return summarize(
-    repo,
-    pull,
-    evaluations.status === 'fulfilled' ? policyChecks(listOf(evaluations.value)) : null,
-    threads.status === 'fulfilled' ? openThreads(listOf(threads.value)) : null
-  )
+  const threads = threadsBody.status === 'fulfilled' ? openThreads(listOf(threadsBody.value)) : null
+  const checks = evaluated.status === 'fulfilled' ? evaluated.value : null
+  const passed =
+    checks !== null && checks.length > 0 && checks.every((check) => check.state === 'passed')
+  if (reused) return summarize(repo, pull, checks, threads)
+  if (key && passed) azureDetails.set(branchKey, { key, at: Date.now(), checks })
+  else azureDetails.delete(branchKey)
+  return summarize(repo, pull, checks, threads)
 }
 
 export const azureSignIn = [

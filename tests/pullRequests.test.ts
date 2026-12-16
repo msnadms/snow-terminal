@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   authorization,
   azureRepoOf,
+  detailKey,
   evaluationsUrl,
   openThreads,
   pickPull as pickAzurePull,
@@ -85,6 +86,28 @@ describe('azure pull parsing', () => {
     expect(pickAzurePull([old, newer, active])?.pullRequestId).toBe(3)
     expect(pickAzurePull([old, newer])?.pullRequestId).toBe(2)
     expect(pickAzurePull([])).toBeNull()
+  })
+
+  it('keys cached details on head, merge commit, merge status, draft and votes', () => {
+    const pull = {
+      pullRequestId: 7,
+      lastMergeSourceCommit: { commitId: 'abc' },
+      lastMergeCommit: { commitId: 'm1' },
+      mergeStatus: 'succeeded',
+      reviewers: [
+        { id: 'b', vote: 0 },
+        { id: 'a', vote: 5 }
+      ]
+    }
+    const key = detailKey(pull)
+    expect(key).not.toBeNull()
+    expect(detailKey({ ...pull, reviewers: [...pull.reviewers].reverse() })).toBe(key)
+    expect(detailKey({ ...pull, lastMergeSourceCommit: { commitId: 'def' } })).not.toBe(key)
+    expect(detailKey({ ...pull, lastMergeCommit: { commitId: 'm2' } })).not.toBe(key)
+    expect(detailKey({ ...pull, mergeStatus: 'conflicts' })).not.toBe(key)
+    expect(detailKey({ ...pull, isDraft: true })).not.toBe(key)
+    expect(detailKey({ ...pull, reviewers: [{ id: 'a', vote: 10 }] })).not.toBe(key)
+    expect(detailKey({ ...pull, lastMergeSourceCommit: undefined })).toBeNull()
   })
 
   it('derives review state from votes', () => {

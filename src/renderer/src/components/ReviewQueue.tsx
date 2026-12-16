@@ -112,16 +112,17 @@ function ReviewQueue({
       >
         <span className="review-row-body">
           <span className="review-row-top">
-            <span className={`review-mark review-mark-${mark}`} title={markTitles[mark]} />
-            <span className="review-repo">{item.repo}</span>
+            {mark !== 'seen' && (
+              <span className={`review-mark review-mark-${mark}`} title={markTitles[mark]} />
+            )}
+            <span className="review-title">{item.title}</span>
             <span className="review-number">
-              {item.forge === 'azure' ? '!' : '#'}
-              {item.number}
+              ({item.forge === 'azure' ? '!' : '#'}
+              {item.number})
             </span>
           </span>
-          <span className="review-title">{item.title}</span>
           <span className="review-meta">
-            {item.author}
+            {item.repo} | {item.author}
             {teams && ` | ${teams}`}
             {mark === 'updated' && (
               <>
@@ -186,7 +187,11 @@ function ReviewQueue({
           <div className="review-empty-list">Nothing is waiting on your review.</div>
         )}
         {result?.errors.map((error) => (
-          <div key={error.source} className="review-error" title={error.detail}>
+          <div
+            key={`${error.source}\n${error.error}`}
+            className="review-error"
+            title={error.detail}
+          >
             <span className="review-error-source">{error.source}</span>
             {error.error}
             {error.detail && <span className="review-error-detail">{error.detail}</span>}

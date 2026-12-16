@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import {
+  azureIdentitiesUrl,
+  azureMembershipOf,
+  azureMembershipUrl,
   azureIterationsUrl,
   azureLastPush,
+  azurePoliciesUrl,
+  azureRequiredGroups,
+  azureRequiredReviewerIds,
   azureReviewerPullsUrl,
   azureReviewItems,
-  azureTeamsOf,
   azureUserId,
   githubReviewItems,
   reviewSourcesOf,
@@ -65,7 +70,8 @@ describe('reviewSourcesOf', () => {
         kind: 'azure',
         origin: 'https://dev.azure.com/org',
         cwd: '/d',
-        remote: 'https://org@dev.azure.com/org/proj/_git/other'
+        remote: 'https://org@dev.azure.com/org/proj/_git/other',
+        projects: ['proj']
       }
     ])
   })
@@ -76,6 +82,16 @@ describe('reviewSourcesOf', () => {
       { cwd: '/b', remote: 'https://dev.azure.com/org/proj/_git/b' }
     ])
     expect(sources).toHaveLength(1)
+  })
+
+  it('collects every cloned project of an organization, decoded and deduped', () => {
+    const [source] = reviewSourcesOf([
+      { cwd: '/a', remote: 'https://dev.azure.com/org/Core%20Team/_git/a' },
+      { cwd: '/b', remote: 'git@ssh.dev.azure.com:v3/org/Shop/b' },
+      { cwd: '/c', remote: 'https://dev.azure.com/org/core%20team/_git/c' },
+      { cwd: '/d', remote: 'https://dev.azure.com/org/Bad%ZZ/_git/d' }
+    ])
+    expect(source).toMatchObject({ kind: 'azure', projects: ['Core Team', 'Shop', 'Bad%ZZ'] })
   })
 })
 
@@ -130,17 +146,17 @@ describe('githubReviewItems', () => {
 })
 
 describe('Azure DevOps parsing', () => {
-  it('reads the signed-in user and teams', () => {
+  it('reads the signed-in user', () => {
     expect(azureUserId({ authenticatedUser: { id: me } })).toBe(me)
     expect(azureUserId({})).toBeNull()
-    expect(azureTeamsOf({ value: [{ id: 'x', name: 'X' }, { name: 'no id' }] })).toEqual([
-      { id: 'x', name: 'X' }
-    ])
   })
 
   it('builds the reviewer query', () => {
     expect(azureReviewerPullsUrl(origin, 'a b')).toBe(
       'https://dev.azure.com/org/_apis/git/pullrequests?searchCriteria.reviewerId=a%20b&searchCriteria.status=active&$top=100&api-version=7.1'
+    )
+    expect(azureReviewerPullsUrl(origin, 'a', 200)).toBe(
+      'https://dev.azure.com/org/_apis/git/pullrequests?searchCriteria.reviewerId=a&searchCriteria.status=active&$top=100&$skip=200&api-version=7.1'
     )
   })
 
@@ -213,6 +229,123 @@ describe('Azure DevOps parsing', () => {
       []
     )
     expect(items.map((item) => item.number)).toEqual([7])
+  })
+})
+
+describe('Azure DevOps group membership', () => {
+  it('builds identity URLs on the vssps host for either org spelling', () => {
+    expect(azureMembershipUrl('https://org.visualstudio.com', me)).toBe(
+      'https://vssps.dev.azure.com/org/_apis/identities?identityIds=AAAA-1&queryMembership=expandedUp&api-version=7.1'
+    )
+    expect(azureIdentitiesUrl(origin, ['g-1', 'g-2'])).toBe(
+      'https://vssps.dev.azure.com/org/_apis/identities?identityIds=g-1,g-2&api-version=7.1'
+    )
+  })
+
+  it('builds the policy URL', () => {
+    expect(azurePoliciesUrl(origin, 'Core Team')).toBe(
+      'https://dev.azure.com/org/Core%20Team/_apis/policy/configurations?policyType=fd2167ab-b0be-447a-8ec8-39368250530e&$top=500&api-version=7.1'
+    )
+    expect(azurePoliciesUrl(origin, 'Core', 'a b/1')).toBe(
+      'https://dev.azure.com/org/Core/_apis/policy/configurations?policyType=fd2167ab-b0be-447a-8ec8-39368250530e&$top=500&continuationToken=a%20b%2F1&api-version=7.1'
+    )
+  })
+
+  it('reads required reviewer ids from enabled required reviewer policies', () => {
+    const type = { id: 'FD2167AB-B0BE-447A-8EC8-39368250530E' }
+    expect(
+      azureRequiredReviewerIds({
+        value: [
+          { isEnabled: true, type, settings: { requiredReviewerIds: ['G1', 'g2'] } },
+          { isEnabled: true, type, settings: { requiredReviewerIds: ['g1', 7] } },
+          { isEnabled: false, type, settings: { requiredReviewerIds: ['off'] } },
+          { isEnabled: true, isDeleted: true, type, settings: { requiredReviewerIds: ['gone'] } },
+          { isEnabled: true, type: { id: 'other' }, settings: { requiredReviewerIds: ['x'] } },
+          { isEnabled: true, type, settings: {} }
+        ]
+      })
+    ).toEqual(['g1', 'g2'])
+  })
+
+  it('reads memberOf as strings or descriptor objects, deduped', () => {
+    expect(
+      azureMembershipOf({
+        value: [
+          {
+            id: me,
+            memberOf: [
+              'Microsoft.TeamFoundation.Identity;S-1-9-1',
+              { identityType: 'Microsoft.TeamFoundation.Identity', identifier: 'S-1-9-1' },
+              { identityType: 'Microsoft.TeamFoundation.Identity', identifier: 'S-1-9-2' },
+              7
+            ]
+          }
+        ]
+      })
+    ).toEqual([
+      'Microsoft.TeamFoundation.Identity;S-1-9-1',
+      'Microsoft.TeamFoundation.Identity;S-1-9-2'
+    ])
+    expect(() => azureMembershipOf({ value: [] })).toThrow()
+  })
+
+  it('keeps only required reviewer groups you belong to, minus everyone groups', () => {
+    const descriptor = (n: number): string => `Microsoft.TeamFoundation.Identity;S-1-9-${n}`
+    expect(
+      azureRequiredGroups(
+        {
+          value: [
+            {
+              id: 'g1',
+              descriptor: descriptor(1),
+              providerDisplayName: '[Shop]\\Code Reviewers',
+              isContainer: true
+            },
+            {
+              id: 'g2',
+              descriptor: descriptor(2),
+              providerDisplayName: '[Shop]\\Project Valid Users'
+            },
+            { id: 'g3', descriptor: descriptor(3), providerDisplayName: '[Shop]\\DBA' },
+            { id: 'g4', descriptor: descriptor(4), providerDisplayName: 'Old', isActive: false },
+            { id: 'u1', descriptor: descriptor(5), providerDisplayName: 'Kim', isContainer: false },
+            {
+              id: 'G1',
+              descriptor: {
+                identityType: 'Microsoft.TeamFoundation.Identity',
+                identifier: 'S-1-9-1'
+              },
+              customDisplayName: 'Duplicate'
+            },
+            null
+          ]
+        },
+        [1, 2, 4, 5].map(descriptor).map((text) => text.toUpperCase())
+      )
+    ).toEqual([{ id: 'g1', name: 'Code Reviewers' }])
+  })
+
+  it('lists a pull request waiting on a required reviewer group', () => {
+    const items = azureReviewItems(
+      origin,
+      [
+        {
+          pullRequestId: 9,
+          status: 'active',
+          createdBy: { id: 'other' },
+          repository: { name: 'r', project: { name: 'Shop' } },
+          reviewers: [
+            { id: 'g1', displayName: '[Shop]\\Code Reviewers', isRequired: true, vote: 0 }
+          ]
+        }
+      ],
+      me,
+      [{ id: 'g1', name: 'Code Reviewers' }]
+    )
+    expect(items[0]).toMatchObject({
+      requests: [{ kind: 'team', team: 'Code Reviewers' }],
+      waiting: true
+    })
   })
 })
 

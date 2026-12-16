@@ -6,21 +6,26 @@ import { boundedCache } from './cache'
 import { broadcast, configDir, expandHome, watchConfigFile, writeDefaultConfig } from './config'
 import { errorText, gitFor, remoteName } from './gitCore'
 import { discoveryState } from './gitWatch'
-import { azureGet, gh, withAzureToken } from './pullRequests'
+import { azureDenied, azureGet, azureGetPage, gh, withAzureToken } from './pullRequests'
 import { readRecords } from './registry'
 import { mockReviews } from './reviewMock'
 import {
   azureConnectionUrl,
+  azureIdentitiesUrl,
   azureIterationsUrl,
   azureLastPush,
+  azureMembershipOf,
+  azureMembershipUrl,
   azureOrganization,
+  azurePoliciesUrl,
+  azureRequiredGroups,
+  azureRequiredReviewerIds,
   azureReviewerPullsUrl,
   azureReviewItems,
-  azureTeamsOf,
-  azureTeamsUrl,
   azureUserId,
   githubReviewItems,
   githubReviewQuery,
+  reviewerPageSize,
   reviewSourcesOf,
   withActivity,
   type AzureTeam,
@@ -32,13 +37,20 @@ import { presetDirs } from './snowconfig'
 const queueTtlMs = 25_000
 const errorTtlMs = 10_000
 const sourcesTtlMs = 5 * 60_000
-const maxTeams = 20
+const requiredTtlMs = 4 * 60 * 60_000
+const requiredRetryMs = 5 * 60_000
+const maxAzureInFlight = 8
+const identitiesPerCall = 50
+const maxPolicyPages = 20
+const maxReviewerPages = 10
+const maxGroupSearches = 20
 const maxSeen = 500
 const maxLastPushes = 1000
 
 interface SourceResult {
   items: ReviewItem[]
   error?: ReviewSourceError
+  notes?: ReviewSourceError[]
 }
 
 function dirKey(dir: string): string {
@@ -72,7 +84,8 @@ async function remoteOf(root: string): Promise<{ cwd: string; remote: string } |
 }
 
 async function findSources(): Promise<ReviewSource[]> {
-  const remotes = await Promise.all((await repoRoots()).map(remoteOf))
+  const roots = (await repoRoots()).sort((a, b) => dirKey(a).localeCompare(dirKey(b)))
+  const remotes = await Promise.all(roots.map(remoteOf))
   return reviewSourcesOf(remotes.filter((remote) => remote !== null))
 }
 
@@ -118,28 +131,226 @@ function tolerant<T>(request: Promise<T>, fallback: T): Promise<T> {
   return request.catch(() => fallback)
 }
 
-const azureUsers = new Map<string, string>()
-const azureTeams = new Map<string, AzureTeam[]>()
+async function expiredToken(origin: string, token: string): Promise<unknown> {
+  try {
+    await limitedGet(azureConnectionUrl(origin), token)
+    return null
+  } catch (error) {
+    return azureDenied(error) ? error : null
+  }
+}
 
-async function azureIdentity(
+let azureInFlight = 0
+const azureWaiting: (() => void)[] = []
+
+function limitedGet(url: string, token: string): Promise<unknown> {
+  return limited(() => azureGet(url, token))
+}
+
+async function limited<T>(request: () => Promise<T>): Promise<T> {
+  if (azureInFlight < maxAzureInFlight) azureInFlight++
+  else await new Promise<void>((resolve) => azureWaiting.push(resolve))
+  try {
+    return await request()
+  } finally {
+    const next = azureWaiting.shift()
+    if (next) next()
+    else azureInFlight--
+  }
+}
+
+const azureUsers = new Map<string, string>()
+const azureRequired = new Map<
+  string,
+  {
+    until: number
+    projects: string
+    groups: AzureTeam[]
+    note?: ReviewSourceError
+    deniedToken?: string
+  }
+>()
+const projectPolicies = new Map<string, { at: number; ids: string[]; truncated: boolean }>()
+
+function policyKey(origin: string, project: string): string {
+  return `${azureOrganization(origin)}\n${project.toLowerCase()}`
+}
+
+function projectsKey(projects: string[]): string {
+  return [...new Set(projects.map((project) => project.toLowerCase()))].sort().join('\n')
+}
+
+function chunked<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = []
+  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size))
+  return chunks
+}
+
+async function readReviewerIds(
   origin: string,
+  project: string,
   token: string
-): Promise<{ me: string; teams: AzureTeam[] | null }> {
-  let me = azureUsers.get(origin)
-  if (!me) {
-    me = azureUserId(await azureGet(azureConnectionUrl(origin), token)) ?? undefined
-    if (!me) throw new Error('Azure DevOps did not say who is signed in')
-    azureUsers.set(origin, me)
+): Promise<{ ids: string[]; truncated: boolean }> {
+  const ids: string[] = []
+  let continuation: string | undefined = undefined
+  for (let page = 0; page < maxPolicyPages; page++) {
+    const url = azurePoliciesUrl(origin, project, continuation)
+    const { body, continuation: next } = await limited(() => azureGetPage(url, token))
+    ids.push(...azureRequiredReviewerIds(body))
+    if (!next) return { ids, truncated: false }
+    continuation = next
   }
-  let teams = azureTeams.get(origin) ?? null
-  if (!teams) {
-    teams = await tolerant<AzureTeam[] | null>(
-      azureGet(azureTeamsUrl(origin), token).then(azureTeamsOf),
-      null
+  return { ids, truncated: true }
+}
+
+async function projectReviewerIds(
+  origin: string,
+  project: string,
+  token: string
+): Promise<{ ids: string[]; truncated: boolean }> {
+  const key = policyKey(origin, project)
+  const cached = projectPolicies.get(key)
+  if (cached && Date.now() - cached.at < requiredTtlMs) return cached
+  const read = await readReviewerIds(origin, project, token)
+  projectPolicies.set(key, { at: Date.now(), ...read })
+  return read
+}
+
+interface RequiredLookup {
+  groups: AzureTeam[]
+  incomplete: string[]
+  failed: boolean
+}
+
+async function lookupRequiredGroups(
+  origin: string,
+  projects: string[],
+  me: string,
+  token: string
+): Promise<RequiredLookup> {
+  const results = await Promise.allSettled(
+    projects.map((project) => projectReviewerIds(origin, project, token))
+  )
+  const incomplete: string[] = []
+  const ids = new Set<string>()
+  const refusals: unknown[] = []
+  const failures: unknown[] = []
+  results.forEach((result, i) => {
+    if (result.status === 'rejected') {
+      if (azureDenied(result.reason)) {
+        refusals.push(result.reason)
+        return
+      }
+      failures.push(result.reason)
+      const stale = projectPolicies.get(policyKey(origin, projects[i]))
+      if (stale) for (const id of stale.ids) ids.add(id)
+      incomplete.push(
+        `${projects[i]} (${errorText(result.reason)}${stale ? '; using the policies read earlier' : ''})`
+      )
+      return
+    }
+    for (const id of result.value.ids) ids.add(id)
+    if (result.value.truncated)
+      incomplete.push(`${projects[i]} (more than ${maxPolicyPages} pages of policies)`)
+  })
+  if (refusals.length > 0) {
+    const expired = await expiredToken(origin, token)
+    if (expired) throw expired
+  }
+  if (projects.length > 0 && refusals.length + failures.length === projects.length)
+    throw failures[0] ?? refusals[0]
+  const failed = failures.length > 0
+  ids.delete(me.toLowerCase())
+  if (ids.size === 0) return { groups: [], incomplete, failed }
+  const memberOf = azureMembershipOf(await limitedGet(azureMembershipUrl(origin, me), token))
+  const bodies = await Promise.all(
+    chunked([...ids], identitiesPerCall).map((chunk) =>
+      limitedGet(azureIdentitiesUrl(origin, chunk), token)
     )
-    if (teams) azureTeams.set(origin, teams)
+  )
+  const groups = new Map<string, AzureTeam>()
+  for (const group of bodies.flatMap((body) => azureRequiredGroups(body, memberOf)))
+    if (!groups.has(group.id.toLowerCase())) groups.set(group.id.toLowerCase(), group)
+  return { groups: [...groups.values()], incomplete, failed }
+}
+
+function incompleteNote(origin: string, incomplete: string[]): ReviewSourceError {
+  return {
+    source: origin,
+    error: 'Some required reviewer groups may be missing',
+    detail: `Branch policies could not be fully read for ${incomplete.join(', ')}, so pull requests waiting on a required reviewer group there may not be listed.`
   }
-  return { me, teams }
+}
+
+async function requiredGroups(
+  origin: string,
+  projects: string[],
+  me: string,
+  token: string
+): Promise<{ groups: AzureTeam[]; note?: ReviewSourceError }> {
+  const org = azureOrganization(origin)
+  const cached = azureRequired.get(org)
+  const key = projectsKey(projects)
+  const denied: ReviewSourceError = {
+    source: origin,
+    error: 'Required reviewer groups unavailable',
+    detail:
+      'The Azure DevOps credential cannot read branch policies or your group memberships, so pull requests waiting on a required reviewer group are not listed. A personal access token needs the Code (read) and Identity (read) scopes.'
+  }
+  if (
+    cached &&
+    cached.projects === key &&
+    Date.now() < cached.until &&
+    (cached.deniedToken === undefined || cached.deniedToken === token)
+  )
+    return { groups: cached.groups, note: cached.note }
+  try {
+    const { groups, incomplete, failed } = await lookupRequiredGroups(origin, projects, me, token)
+    const note = incomplete.length > 0 ? incompleteNote(origin, incomplete) : undefined
+    const until = Date.now() + (failed ? requiredRetryMs : requiredTtlMs)
+    azureRequired.set(org, { until, projects: key, groups, note })
+    return { groups, note }
+  } catch (error) {
+    if (azureDenied(error)) {
+      const expired = await expiredToken(origin, token)
+      if (expired) throw expired
+      azureRequired.set(org, {
+        until: Infinity,
+        projects: key,
+        groups: [],
+        note: denied,
+        deniedToken: token
+      })
+      return { groups: [], note: denied }
+    }
+    const groups = cached?.groups ?? []
+    const known = new Set(cached?.projects.split('\n') ?? [])
+    const unread = key.split('\n').filter((project) => project && !known.has(project))
+    const note: ReviewSourceError | undefined = !cached
+      ? {
+          source: origin,
+          error: 'Required reviewer groups unavailable',
+          detail: `Could not read branch policies or group memberships (${errorText(error)}), so pull requests waiting on a required reviewer group are not listed.`
+        }
+      : unread.length > 0
+        ? incompleteNote(
+            origin,
+            unread.map((project) => `${project} (${errorText(error)})`)
+          )
+        : cached.note
+    azureRequired.set(org, { until: Date.now() + requiredRetryMs, projects: key, groups, note })
+    return { groups, note }
+  }
+}
+
+async function azureMe(origin: string, token: string): Promise<string> {
+  const org = azureOrganization(origin)
+  const cached = azureUsers.get(org)
+  if (cached) return cached
+  const me = azureUserId(await limitedGet(azureConnectionUrl(origin), token))
+  if (!me) throw new Error('Azure DevOps did not say who is signed in')
+  azureUsers.set(org, me)
+  return me
 }
 
 const lastPushes = boundedCache<string>(maxLastPushes)
@@ -150,39 +361,84 @@ function withLastPush(items: ReviewItem[], token: string): Promise<ReviewItem[]>
       const key = `${item.key}@${item.headSha}`
       const cached = lastPushes.get(key)
       if (cached !== undefined) return withActivity(item, cached)
-      const at = await tolerant(azureGet(azureIterationsUrl(item), token).then(azureLastPush), '')
+      const at = await tolerant(limitedGet(azureIterationsUrl(item), token).then(azureLastPush), '')
       if (at) lastPushes.set(key, at)
       return withActivity(item, at)
     })
   )
 }
 
-async function azureItems(origin: string, token: string): Promise<SourceResult> {
-  const { me, teams } = await azureIdentity(origin, token)
-  const ids = [me, ...(teams ?? []).slice(0, maxTeams).map((team) => team.id)]
-  const lists = await Promise.all(
-    ids.map((id, index) => {
-      const request = azureGet(azureReviewerPullsUrl(origin, id), token).then(listOf)
-      return index === 0 ? request : tolerant(request, [])
-    })
-  )
-  const items = await withLastPush(azureReviewItems(origin, lists.flat(), me, teams ?? []), token)
-  if (teams) return { items }
-  return {
-    items,
-    error: {
-      source: origin,
-      error: 'Team requests unavailable',
-      detail:
-        'The Azure DevOps credential cannot read your teams, so only requests made to you directly are listed. A personal access token needs the Project and Team (read) scope.'
-    }
+interface ReviewerPulls {
+  pulls: ReturnType<typeof listOf>
+  truncated: boolean
+}
+
+async function reviewerPulls(
+  origin: string,
+  reviewerId: string,
+  token: string
+): Promise<ReviewerPulls> {
+  const pulls: ReturnType<typeof listOf> = []
+  for (let page = 0; page < maxReviewerPages; page++) {
+    const batch = listOf(
+      await limitedGet(azureReviewerPullsUrl(origin, reviewerId, page * reviewerPageSize), token)
+    )
+    pulls.push(...batch)
+    if (batch.length < reviewerPageSize) return { pulls, truncated: false }
   }
+  return { pulls, truncated: true }
+}
+
+async function azureItems(
+  origin: string,
+  projects: string[],
+  token: string
+): Promise<SourceResult> {
+  const me = await azureMe(origin, token)
+  const mine = await reviewerPulls(origin, me, token)
+  const { groups, note } = await requiredGroups(origin, projects, me, token)
+  const searched = groups.slice(0, maxGroupSearches)
+  const answers = await Promise.all(
+    searched.map((group) =>
+      reviewerPulls(origin, group.id, token).catch((error: unknown) =>
+        azureDenied(error) ? ('denied' as const) : null
+      )
+    )
+  )
+  if (answers.includes('denied')) {
+    const expired = await expiredToken(origin, token)
+    if (expired) throw expired
+  }
+  const others = answers.map((answer) => (answer === 'denied' ? null : answer))
+  const pulls = [...mine.pulls, ...others.flatMap((list) => list?.pulls ?? [])]
+  const items = await withLastPush(azureReviewItems(origin, pulls, me, groups), token)
+  const notes: ReviewSourceError[] = note ? [note] : []
+  if (groups.length > searched.length)
+    notes.push({
+      source: origin,
+      error: 'Some group requests may be missing',
+      detail: `You are in ${groups.length} required reviewer groups; only the first ${maxGroupSearches} are searched, so pull requests waiting only on the others are not listed.`
+    })
+  if (mine.truncated || others.some((list) => list?.truncated))
+    notes.push({
+      source: origin,
+      error: 'Some review requests may be missing',
+      detail: `A reviewer search returned more than ${maxReviewerPages * reviewerPageSize} active pull requests, so the rest are not listed.`
+    })
+  const failed = others.filter((list) => list === null).length
+  if (failed > 0)
+    notes.push({
+      source: origin,
+      error: 'Some group requests could not be read',
+      detail: `${failed} of ${groups.length} required reviewer group lookups failed, so pull requests waiting on them may be missing until a later sweep.`
+    })
+  return { items, notes }
 }
 
 async function azureSource(source: ReviewSource & { kind: 'azure' }): Promise<SourceResult> {
   try {
     const result = await withAzureToken(source.cwd, source.origin, source.remote, (token) =>
-      azureItems(source.origin, token)
+      azureItems(source.origin, source.projects, token)
     )
     if (result.ok) return result.value
     return {
@@ -236,7 +492,8 @@ function sourceResult(source: ReviewSource, force: boolean): Promise<SourceResul
 export async function reviewQueue(force: boolean): Promise<ReviewQueueResult> {
   if (force) {
     azureUsers.clear()
-    azureTeams.clear()
+    azureRequired.clear()
+    projectPolicies.clear()
   }
   const listed = await sources(force)
   const keys = new Set(listed.map(sourceKey))
@@ -246,7 +503,13 @@ export async function reviewQueue(force: boolean): Promise<ReviewQueueResult> {
     !app.isPackaged && process.env.SNOW_REVIEW_MOCK ? mockReviews() : { items: [], errors: [] }
   return {
     items: [...results.flatMap((result) => result.items), ...mock.items],
-    errors: [...results.flatMap((result) => (result.error ? [result.error] : [])), ...mock.errors],
+    errors: [
+      ...results.flatMap((result) => [
+        ...(result.error ? [result.error] : []),
+        ...(result.notes ?? [])
+      ]),
+      ...mock.errors
+    ],
     at: Date.now()
   }
 }

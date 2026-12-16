@@ -286,7 +286,16 @@ picked: `headRefName` matches any fork's branch of the same name.
 
 **Azure DevOps** is REST through Electron's `net.fetch` (Chromium's stack, so a corporate proxy and
 its certificates apply): the branch's pull requests, then for an open one its threads and policy
-evaluations (checks), each allowed to fail alone. The token is the first of `AZURE_DEVOPS_EXT_PAT`,
+evaluations (checks), each allowed to fail alone. Threads are read every time, since resolving or
+adding one moves nothing else on the pull request. Checks are reused per branch for five minutes
+while `detailKey` (pull request id, head commit, merge commit, merge status, draft flag, reviewer
+votes; the merge commit moves when the target branch does, which can expire a build) is
+unchanged, but only once there is at least one check and every check has passed (an empty list is
+often a build not queued yet): a pending or failed one (a comment requirement, a
+status posted later, a re-queued build) can change with no key moving. A branch with no active pull
+request remembers its `status=all` answer (none, or a closed one) for two minutes, so a quiet branch
+mostly costs one call per poll while a pull request opened and completed while nothing polled shows
+within minutes. The token is the first of `AZURE_DEVOPS_EXT_PAT`,
 **the credential git already holds for that remote** (`git credential fill` with `url=<remote>`, every
 prompt disabled — `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, empty `GIT_ASKPASS`,
 `credential.interactive=false` — and taken only when the helper answers for the API's own https host),
@@ -332,14 +341,51 @@ the native view draws over any DOM menu that strays past the list.
 and `review-requested:@me` (which adds team requests). A hit only in the second is a team request,
 labelled with the requested teams. A request disappears once answered, so every GitHub item waits.
 **Azure DevOps** goes through `withAzureToken` (`pullRequests.ts`, the same token chain and
-retry-once-on-a-cached-token as `pr:status`): `connectionData` for your id, `teams?$mine=true` for
-your teams (each held per organization for the process lifetime once it succeeds, and dropped by
-Refresh; a teams call that fails — a PAT without the team scope — still lists direct requests and
-adds a `Team requests unavailable` note rather than silently dropping team requests), then one org-level `git/pullrequests?searchCriteria.reviewerId=` per id, deduped. A
-direct request waits until your vote is non-zero; a team request until the group's vote is, or you
-voted. Your vote on a group's behalf (`votedFor`) is not a direct request. Pull requests you created
-are skipped. Teams only: other group memberships (the Graph API) are not followed. Each source fails
-alone and renders as a muted note under the list.
+retry-once-on-a-cached-token as `pr:status`): `connectionData` for your id, then the **required
+reviewer groups** you belong to — the only groups the queue cares about, those a branch policy adds to
+a pull request on its own. Teams or groups requested by hand are deliberately not looked up. Your own
+reviewer-pulls call runs **before** the group lookup: once it has answered, the token is proven. A
+401 or 403 later in the lookup or a group search is still checked once against `connectionData`
+(`expiredToken`), since an hour-long JWT can expire mid-sweep: if that call is refused too, the error
+is rethrown into `withAzureToken`'s retry; otherwise it is a missing scope. `lookupRequiredGroups` reads the Required reviewers policies
+(`policy/configurations?policyType=fd2167ab-…`, enabled and not deleted) of each project you have
+cloned — `reviewSourcesOf` collects every remote's project per organization into the source's
+`projects`, decoded and deduped case-insensitively, rather than listing the org's projects, so a
+required group in a project with no clone here is missed by design — for their
+`requiredReviewerIds`, and, only when there are any, asks the identities API on the `vssps` host for
+your transitive memberships (`queryMembership=expandedUp`) and for those ids (50 per call), keeping
+the groups whose descriptor you are a member of (`azureRequiredGroups`). Policies are read page by
+page through `x-ms-continuationtoken`, up to `maxPolicyPages`. A project whose policies refuse is
+skipped, since you cannot review there anyway; one that fails otherwise (a deleted project whose clone
+remains, a 5xx, a timeout) or runs past the page cap is skipped too, but named in a
+`Some required reviewer groups may be missing` note. Only every project failing fails the whole
+lookup — a refusal when all refused, otherwise an ordinary failure — never an empty set. `Valid Users`
+groups, which everyone is in, are dropped. Policies rarely change, so each project's reviewer ids are
+held for `requiredTtlMs` (four hours) in `projectPolicies` — a project past the page cap included,
+since re-reading it cannot find more — and the resolved set, with its note, per organization. That set
+is held for `requiredTtlMs` too, but only for `requiredRetryMs` (five minutes) when any project failed
+or the whole lookup did, and a retry re-reads only the projects not held, so one deleted project costs
+one call every few minutes rather than every project's policies every sweep. A changed cloned project
+list re-resolves at once, reading only the new projects; Refresh drops both caches. A failed re-read
+keeps the last good set: a project whose policy re-read fails falls back to its expired reviewer ids
+(still named in the note), and a whole lookup that fails keeps the last resolved set — naming any
+newly cloned projects it could not read, so their missing groups are not silent. A refusal
+(`azureDenied`: a 403 or a 401 or sign-in answer to the proven token — a PAT without the Code or
+Identity read scope) is held until Refresh, the project list changes, or the token does, so a missing
+scope is not re-asked every sweep while a cached JWT that expired mid-sweep is retried as soon as a
+fresh one arrives. A refusal, or a failed read with no last good
+set, adds a `Required reviewer groups unavailable` note rather than silently dropping those requests. Then one org-level `git/pullrequests?searchCriteria.reviewerId=` search for
+yours and per required group (at most `maxGroupSearches`, with a note when groups are cut), paged by
+`$skip` up to `maxReviewerPages` (a note says when that cap cuts the list, since a policy-added group
+sits on every pull request in its scope), deduped; a failed group call adds a note. The per-org
+caches (`azureUsers`, `azureRequired`, `projectPolicies`) key on `azureOrganization`, and sources are
+found from repo roots in sorted order, so an org cloned under both hosts keeps one origin and one
+cache entry. Every Azure call of a sweep goes through
+one `maxAzureInFlight` limiter. Notes ride in `SourceResult.notes`, separate from `error`, so they
+never shorten the cache to `errorTtlMs`. A group request renders under the teams section. A direct request waits until your vote is non-zero; a team or group
+request until the group's vote is, or you voted. Your vote on a group's behalf (`votedFor`) is not a
+direct request. Pull requests you created are skipped. Each source fails alone and renders as a muted
+note under the list.
 
 Seen state lives in `~/.config/snow/reviews.json` (`{ seen: { [key]: { headSha, at } } }`, capped to
 the newest 500), the usual config lifecycle: `reviews:markSeen` writes, the watcher broadcasts
@@ -354,7 +400,9 @@ teams, already reviewed, collapsed by default) and keyboard stepping.
 
 With `SNOW_REVIEW_MOCK` set in an unpackaged build, every sweep also appends `mockReviews()`
 (`reviewMock.ts`): raw Azure DevOps and GitHub fixtures run through the real parsers, one per
-queue state (direct, voted, team, group-voted, voted on a group's behalf, your own), rows opening
+queue state (direct, voted, required team, group-voted, voted on a group's behalf, your own, a
+security group as required reviewer, an everyone group, a team asked by hand with no policy, a
+required group you are not in), rows opening
 `data:` fixture pages instead of real hosts, a draft whose head commit rotates every two minutes, and
 one source error. It adds to the real sources rather than replacing them.
 

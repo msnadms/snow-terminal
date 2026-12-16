@@ -1,4 +1,11 @@
-import { azureReviewItems, githubReviewItems, type AzureTeam } from './reviewItems'
+import {
+  azureMembershipOf,
+  azureRequiredGroups,
+  azureRequiredReviewerIds,
+  azureReviewItems,
+  githubReviewItems,
+  type AzureTeam
+} from './reviewItems'
 import type { ReviewItem, ReviewSourceError } from './reviewTypes'
 
 const origin = 'https://dev.azure.com/contoso-mock'
@@ -6,10 +13,56 @@ const githubHost = 'github.mock'
 const me = 'mock-me'
 const rotateMs = 2 * 60_000
 
-const teams: AzureTeam[] = [
-  { id: 'mock-team-web', name: 'Web' },
-  { id: 'mock-team-api', name: 'API' }
+const identities: [string, string][] = [
+  ['mock-team-web', 'Web'],
+  ['mock-team-api', 'API'],
+  ['mock-team-mobile', 'Mobile'],
+  ['mock-group-reviewers', 'Code Reviewers'],
+  ['mock-group-valid-users', 'Project Valid Users'],
+  ['mock-group-dba', 'DBA']
 ]
+
+function descriptorOf(id: string): string {
+  return `Microsoft.TeamFoundation.Identity;S-1-9-${id}`
+}
+
+function mockGroups(): AzureTeam[] {
+  const policy = (ids: string[]): Record<string, unknown> => ({
+    isEnabled: true,
+    type: { id: 'fd2167ab-b0be-447a-8ec8-39368250530e' },
+    settings: { requiredReviewerIds: ids }
+  })
+  const required = azureRequiredReviewerIds({
+    value: [
+      policy(['mock-team-web', 'mock-team-api']),
+      policy(['mock-group-reviewers', 'mock-group-valid-users', 'mock-group-dba'])
+    ]
+  })
+  const memberOf = azureMembershipOf({
+    value: [
+      {
+        id: me,
+        memberOf: identities
+          .map(([id]) => id)
+          .filter((id) => id !== 'mock-group-dba')
+          .map(descriptorOf)
+      }
+    ]
+  })
+  return azureRequiredGroups(
+    {
+      value: identities
+        .filter(([id]) => required.includes(id))
+        .map(([id, name]) => ({
+          id,
+          descriptor: descriptorOf(id),
+          providerDisplayName: `[Commerce]\\${name}`,
+          isContainer: true
+        }))
+    },
+    memberOf
+  )
+}
 
 function azurePull(
   id: number,
@@ -55,7 +108,19 @@ function azurePulls(now: number): Record<string, unknown>[] {
       isDraft: true,
       lastMergeSourceCommit: { commitId: `rotating-${Math.floor(now / rotateMs)}` }
     }),
-    azurePull(107, 'My own change (never listed)', [you(0)], { createdBy: { id: me } })
+    azurePull(107, 'My own change (never listed)', [you(0)], { createdBy: { id: me } }),
+    azurePull(108, 'Rotate the payments signing key', [
+      { ...team('mock-group-reviewers', 'Code Reviewers', 0), isRequired: true }
+    ]),
+    azurePull(109, 'Everyone group request (never listed)', [
+      team('mock-group-valid-users', 'Project Valid Users', 0)
+    ]),
+    azurePull(110, 'Team asked by hand, no policy (never listed)', [
+      team('mock-team-mobile', 'Mobile', 0)
+    ]),
+    azurePull(111, 'Required group you are not in (never listed)', [
+      { ...team('mock-group-dba', 'DBA', 0), isRequired: true }
+    ])
   ]
 }
 
@@ -125,7 +190,7 @@ export function mockReviews(now = Date.now()): {
   errors: ReviewSourceError[]
 } {
   const items = [
-    ...azureReviewItems(origin, azurePulls(now), me, teams),
+    ...azureReviewItems(origin, azurePulls(now), me, mockGroups()),
     ...githubReviewItems(githubBody(), githubHost)
   ].map((item) => ({ ...item, url: mockPage(item) }))
   return {

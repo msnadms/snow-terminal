@@ -6,7 +6,8 @@ import type { ReviewChecks, ReviewItem, ReviewRequest } from './reviewTypes'
 type Json = Record<string, unknown>
 
 export type ReviewSource =
-  { kind: 'github'; host: string } | { kind: 'azure'; origin: string; cwd: string; remote: string }
+  | { kind: 'github'; host: string }
+  | { kind: 'azure'; origin: string; cwd: string; remote: string; projects: string[] }
 
 export interface AzureTeam {
   id: string
@@ -53,6 +54,14 @@ export function azureOrganization(origin: string): string {
   return `https://dev.azure.com/${name.toLowerCase()}`
 }
 
+function decoded(segment: string): string {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment
+  }
+}
+
 export function reviewSourcesOf(remotes: { cwd: string; remote: string }[]): ReviewSource[] {
   const github = new Map<string, ReviewSource>()
   const azure = new Map<string, ReviewSource & { kind: 'azure' }>()
@@ -63,8 +72,12 @@ export function reviewSourcesOf(remotes: { cwd: string; remote: string }[]): Rev
     if (azureRepo) {
       const key = azureOrganization(azureRepo.origin)
       const existing = azure.get(key)
+      const projects = existing?.projects ?? []
+      const project = decoded(azureRepo.project)
+      if (!projects.some((known) => known.toLowerCase() === project.toLowerCase()))
+        projects.push(project)
       if (!existing || (!existing.remote.startsWith('https://') && remote.startsWith('https://')))
-        azure.set(key, { kind: 'azure', origin: azureRepo.origin, cwd, remote })
+        azure.set(key, { kind: 'azure', origin: azureRepo.origin, cwd, remote, projects })
       continue
     }
     const githubRepo = githubRepoOf(url)
@@ -148,12 +161,18 @@ export function azureConnectionUrl(origin: string): string {
   return `${origin}/_apis/connectionData`
 }
 
-export function azureTeamsUrl(origin: string): string {
-  return `${origin}/_apis/teams?$mine=true&$top=200&api-version=7.1-preview.3`
+const requiredReviewersPolicy = 'fd2167ab-b0be-447a-8ec8-39368250530e'
+
+export function azurePoliciesUrl(origin: string, project: string, continuation?: string): string {
+  const page = continuation ? `&continuationToken=${encodeURIComponent(continuation)}` : ''
+  return `${origin}/${encodeURIComponent(project)}/_apis/policy/configurations?policyType=${requiredReviewersPolicy}&$top=500${page}&api-version=7.1`
 }
 
-export function azureReviewerPullsUrl(origin: string, reviewerId: string): string {
-  return `${origin}/_apis/git/pullrequests?searchCriteria.reviewerId=${encodeURIComponent(reviewerId)}&searchCriteria.status=active&$top=100&api-version=7.1`
+export const reviewerPageSize = 100
+
+export function azureReviewerPullsUrl(origin: string, reviewerId: string, skip = 0): string {
+  const page = skip > 0 ? `&$skip=${skip}` : ''
+  return `${origin}/_apis/git/pullrequests?searchCriteria.reviewerId=${encodeURIComponent(reviewerId)}&searchCriteria.status=active&$top=${reviewerPageSize}${page}&api-version=7.1`
 }
 
 export function azureUserId(body: unknown): string | null {
@@ -161,14 +180,60 @@ export function azureUserId(body: unknown): string | null {
   return id || null
 }
 
-export function azureTeamsOf(body: unknown): AzureTeam[] {
-  return list(record(body)?.value)
-    .map((team) => ({ id: text(team.id), name: text(team.name) }))
-    .filter((team) => team.id !== '')
+export function azureRequiredReviewerIds(body: unknown): string[] {
+  const ids = list(record(body)?.value)
+    .filter((policy) => policy.isEnabled !== false && policy.isDeleted !== true)
+    .filter((policy) => sameId(record(policy.type)?.id, requiredReviewersPolicy))
+    .flatMap((policy) => {
+      const required = record(policy.settings)?.requiredReviewerIds
+      return Array.isArray(required) ? required.map(text) : []
+    })
+  return [...new Set(ids.filter(Boolean).map((id) => id.toLowerCase()))]
 }
 
 function groupName(displayName: string): string {
   return displayName.replace(/^\[[^\]]*\]\\/, '')
+}
+
+function identityOrigin(origin: string): string {
+  return azureOrganization(origin).replace('https://dev.azure.com/', 'https://vssps.dev.azure.com/')
+}
+
+export function azureMembershipUrl(origin: string, me: string): string {
+  return `${identityOrigin(origin)}/_apis/identities?identityIds=${encodeURIComponent(me)}&queryMembership=expandedUp&api-version=7.1`
+}
+
+export function azureIdentitiesUrl(origin: string, ids: string[]): string {
+  return `${identityOrigin(origin)}/_apis/identities?identityIds=${ids.map(encodeURIComponent).join(',')}&api-version=7.1`
+}
+
+function descriptorText(value: unknown): string {
+  if (typeof value === 'string') return value
+  const descriptor = record(value)
+  const type = text(descriptor?.identityType)
+  const identifier = text(descriptor?.identifier)
+  return type && identifier ? `${type};${identifier}` : ''
+}
+
+export function azureMembershipOf(body: unknown): string[] {
+  const identity = list(record(body)?.value)[0]
+  if (!identity) throw new Error('Azure DevOps did not return your identity')
+  const memberOf = Array.isArray(identity.memberOf) ? identity.memberOf : []
+  return [...new Set(memberOf.map(descriptorText).filter(Boolean))]
+}
+
+export function azureRequiredGroups(identities: unknown, memberOf: string[]): AzureTeam[] {
+  const mine = new Set(memberOf.map((descriptor) => descriptor.toLowerCase()))
+  const groups = new Map<string, AzureTeam>()
+  for (const identity of list(record(identities)?.value)) {
+    if (identity.isContainer === false || identity.isActive === false) continue
+    if (!mine.has(descriptorText(identity.descriptor).toLowerCase())) continue
+    const id = text(identity.id)
+    const name = groupName(text(identity.providerDisplayName) || text(identity.customDisplayName))
+    if (id && !/Valid Users$/i.test(name) && !groups.has(id.toLowerCase()))
+      groups.set(id.toLowerCase(), { id, name })
+  }
+  return [...groups.values()]
 }
 
 function votedForGroup(reviewer: Json): boolean {
