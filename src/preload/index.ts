@@ -278,8 +278,8 @@ const workflow = {
 }
 
 const pullRequests = {
-  status: (cwd: string, branches: string[]): Promise<PullRequestStatus> =>
-    ipcRenderer.invoke('pr:status', cwd, branches)
+  status: (cwd: string, branches: string[], force = false): Promise<PullRequestStatus> =>
+    ipcRenderer.invoke('pr:status', cwd, branches, force)
 }
 
 const reviews = {

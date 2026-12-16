@@ -16,7 +16,7 @@ interface ActionBarProps {
   onSwitchRepo?: () => void
   frozen: boolean
   onFreeze: (frozen: boolean) => void
-  onOpenPullRequest: (url: string) => void
+  onOpenPullRequest: (cwd: string | undefined, result: GitPullRequest) => void
   onOpenWorktree?: (cwd: string, repo?: string, setup?: string) => void
   onCloseWorktree?: (cwd: string) => void
   onManageWorkflows?: () => void
@@ -210,7 +210,7 @@ function ActionBar({
 
   const runPullRequest = async (): Promise<void> => {
     const result = await pullRequest.run(() => window.api.git.openPullRequest(cwd))
-    if (result?.ok && result.url) onOpenPullRequest(result.url)
+    if (result?.ok && result.url) onOpenPullRequest(cwd, result)
   }
 
   const runSync = (): void => {

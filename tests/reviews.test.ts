@@ -1,17 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import {
+  azureAuthoredItems,
   azureIdentitiesUrl,
   azureMembershipOf,
   azureMembershipUrl,
   azureIterationsUrl,
   azureLastPush,
   azurePoliciesUrl,
+  azurePullsUrl,
   azureRequiredGroups,
   azureRequiredReviewerIds,
-  azureReviewerPullsUrl,
   azureReviewItems,
   azureUserId,
+  githubAuthoredItems,
   githubReviewItems,
+  githubReviewTruncated,
   reviewSourcesOf,
   withActivity
 } from '../src/main/reviewItems'
@@ -135,9 +138,62 @@ describe('githubReviewItems', () => {
       key: 'github:github.com/o/r#1',
       headSha: 'sha1',
       checks: 'failed',
-      waiting: true,
       author: 'kim'
     })
+  })
+
+  it('reports a search that found more than it returned', () => {
+    const full = {
+      data: {
+        direct: { issueCount: 1, nodes: [githubPull(1)] },
+        requested: { issueCount: 0, nodes: [] }
+      }
+    }
+    const cut = {
+      data: {
+        direct: { issueCount: 1, nodes: [githubPull(1)] },
+        requested: { issueCount: 60, nodes: [githubPull(2)] }
+      }
+    }
+    const unresolved = {
+      data: {
+        direct: { issueCount: 3, nodes: [githubPull(1), null, null] },
+        requested: { issueCount: 0, nodes: [] }
+      }
+    }
+    expect(githubReviewTruncated(full)).toBe(false)
+    expect(githubReviewTruncated(unresolved)).toBe(false)
+    expect(githubReviewTruncated(cut)).toBe(true)
+  })
+
+  it('reads your own pull requests from the authored search', () => {
+    const body = {
+      data: {
+        direct: { issueCount: 0, nodes: [] },
+        requested: { issueCount: 0, nodes: [] },
+        mine: {
+          issueCount: 70,
+          nodes: [
+            githubPull(5, { reviewDecision: 'APPROVED' }),
+            githubPull(6, { reviewDecision: 'CHANGES_REQUESTED' }),
+            githubPull(7, { reviewDecision: 'REVIEW_REQUIRED' }),
+            githubPull(8, { reviewDecision: null }),
+            githubPull(5)
+          ]
+        }
+      }
+    }
+    const items = githubAuthoredItems(body, 'github.com')
+    expect(items.map((item) => [item.number, item.verdict])).toEqual([
+      [5, 'approved'],
+      [6, 'changes'],
+      [7, 'waiting'],
+      [8, null]
+    ])
+    expect(items[0]).toMatchObject({ requests: [] })
+    expect(githubReviewItems(body, 'github.com')).toEqual([])
+    expect(githubReviewTruncated(body)).toBe(false)
+    expect(githubReviewTruncated(body, ['mine'])).toBe(true)
   })
 
   it('throws the GraphQL error when no search came back', () => {
@@ -151,13 +207,54 @@ describe('Azure DevOps parsing', () => {
     expect(azureUserId({})).toBeNull()
   })
 
-  it('builds the reviewer query', () => {
-    expect(azureReviewerPullsUrl(origin, 'a b')).toBe(
+  it('builds the reviewer and creator queries', () => {
+    expect(azurePullsUrl(origin, 'reviewerId', 'a b')).toBe(
       'https://dev.azure.com/org/_apis/git/pullrequests?searchCriteria.reviewerId=a%20b&searchCriteria.status=active&$top=100&api-version=7.1'
     )
-    expect(azureReviewerPullsUrl(origin, 'a', 200)).toBe(
+    expect(azurePullsUrl(origin, 'reviewerId', 'a', 200)).toBe(
       'https://dev.azure.com/org/_apis/git/pullrequests?searchCriteria.reviewerId=a&searchCriteria.status=active&$top=100&$skip=200&api-version=7.1'
     )
+    expect(azurePullsUrl(origin, 'creatorId', 'a')).toBe(
+      'https://dev.azure.com/org/_apis/git/pullrequests?searchCriteria.creatorId=a&searchCriteria.status=active&$top=100&api-version=7.1'
+    )
+  })
+
+  it('lists only your own active pull requests as authored, with a review verdict', () => {
+    const mine = { createdBy: { id: me.toLowerCase(), displayName: 'You' } }
+    const items = azureAuthoredItems(
+      origin,
+      [
+        pull({ ...mine, pullRequestId: 1, reviewers: [{ id: 'x', vote: 10 }] }),
+        pull({
+          ...mine,
+          pullRequestId: 2,
+          reviewers: [
+            { id: 'x', vote: 10 },
+            { id: 'y', vote: -5 }
+          ]
+        }),
+        pull({
+          ...mine,
+          pullRequestId: 3,
+          reviewers: [
+            { id: 'x', vote: 10 },
+            { id: 'g', vote: 0, isRequired: true }
+          ]
+        }),
+        pull({ ...mine, pullRequestId: 4, reviewers: [] }),
+        pull({ ...mine, pullRequestId: 4 }),
+        pull({ ...mine, pullRequestId: 5, status: 'completed' }),
+        pull({ pullRequestId: 6 })
+      ],
+      me
+    )
+    expect(items.map((item) => [item.number, item.verdict])).toEqual([
+      [1, 'approved'],
+      [2, 'changes'],
+      [3, 'waiting'],
+      [4, 'waiting']
+    ])
+    expect(items[0]).toMatchObject({ requests: [], author: 'You' })
   })
 
   it('waits on a direct request until you vote', () => {
@@ -169,32 +266,35 @@ describe('Azure DevOps parsing', () => {
     )
     expect(waiting[0]).toMatchObject({
       requests: [{ kind: 'you' }],
-      waiting: true,
       repo: 'Core Team/api',
       url: 'https://dev.azure.com/org/Core%20Team/_git/api/pullrequest/7',
       headSha: 'abc'
     })
     const voted = azureReviewItems(origin, [pull({ reviewers: [{ id: me, vote: 10 }] })], me, [])
-    expect(voted[0].waiting).toBe(false)
+    expect(voted).toEqual([])
+    const declined = azureReviewItems(
+      origin,
+      [pull({ reviewers: [{ id: me, vote: 0, hasDeclined: true }] })],
+      me,
+      []
+    )
+    expect(declined).toEqual([])
   })
 
-  it('waits on a team request until the group votes', () => {
+  it('drops a team request once the group votes without you', () => {
     const entry = { id: 'team-1', displayName: '[Core Team]\\Platform', vote: 0 }
     const waiting = azureReviewItems(origin, [pull({ reviewers: [entry] })], me, [team])
-    expect(waiting[0]).toMatchObject({
-      requests: [{ kind: 'team', team: 'Platform' }],
-      waiting: true
-    })
+    expect(waiting[0].requests).toEqual([{ kind: 'team', team: 'Platform' }])
     const groupVoted = azureReviewItems(
       origin,
       [pull({ reviewers: [{ ...entry, vote: 10 }] })],
       me,
       [team]
     )
-    expect(groupVoted[0].waiting).toBe(false)
+    expect(groupVoted).toEqual([])
   })
 
-  it('treats your vote on behalf of a group as a team request you have answered', () => {
+  it('drops a team request you answered on behalf of the group', () => {
     const items = azureReviewItems(
       origin,
       [
@@ -208,10 +308,7 @@ describe('Azure DevOps parsing', () => {
       me,
       [team]
     )
-    expect(items[0]).toMatchObject({
-      requests: [{ kind: 'team', team: 'Platform' }],
-      waiting: false
-    })
+    expect(items).toEqual([])
   })
 
   it('skips your own, inactive and duplicate pull requests', () => {
@@ -342,10 +439,7 @@ describe('Azure DevOps group membership', () => {
       me,
       [{ id: 'g1', name: 'Code Reviewers' }]
     )
-    expect(items[0]).toMatchObject({
-      requests: [{ kind: 'team', team: 'Code Reviewers' }],
-      waiting: true
-    })
+    expect(items[0].requests).toEqual([{ kind: 'team', team: 'Code Reviewers' }])
   })
 })
 

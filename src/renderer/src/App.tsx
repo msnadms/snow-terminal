@@ -31,6 +31,9 @@ import { useProjectShapes } from './useProjectShapes'
 import { groupPresets, groupedPresets } from './presetGroups'
 import { useTabGroups } from './useTabGroups'
 import type { WorkflowReviewTarget } from './workflowRows'
+import type { PullRequestHandoff } from './usePullRequestHandoff'
+
+type GitPullRequestResult = Awaited<ReturnType<typeof window.api.git.openPullRequest>>
 import {
   actionReposOf,
   browserTabShowing,
@@ -555,6 +558,22 @@ function App(): React.JSX.Element {
     [openBrowser]
   )
 
+  const [prHandoff, setPrHandoff] = useState<PullRequestHandoff | null>(null)
+
+  const openPullRequest = useCallback(
+    (cwd: string | undefined, result: GitPullRequestResult): void => {
+      if (!result.url) return
+      if (!cwd || !result.branch || !result.forge) {
+        openBrowser(result.url)
+        return
+      }
+      const { url, branch, forge } = result
+      setPrHandoff((prev) => ({ seq: (prev?.seq ?? 0) + 1, cwd, branch, url, forge }))
+      setActiveId('reviews')
+    },
+    [openBrowser]
+  )
+
   const openBlankBrowser = useCallback(() => {
     openBrowser(undefined, null)
   }, [openBrowser])
@@ -949,7 +968,7 @@ function App(): React.JSX.Element {
             onSwitchRepo={switchRepo}
             frozen={frozen !== null}
             onFreeze={(on) => setFrozen(on ? { entries: repoEntries } : null)}
-            onOpenPullRequest={(url) => openBrowser(url)}
+            onOpenPullRequest={openPullRequest}
             onOpenWorktree={openWorktree}
             onCloseWorktree={closeWorktree}
             onManageWorkflows={openWorkflows}
@@ -1024,6 +1043,7 @@ function App(): React.JSX.Element {
                   active={activeId === 'reviews'}
                   browserId={reviewBrowserId}
                   savedWidth={layout.reviewWidth}
+                  handoff={prHandoff}
                   onOpenUrl={openLooseUrl}
                 />
               </PaneBoundary>

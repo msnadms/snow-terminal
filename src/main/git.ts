@@ -8,6 +8,8 @@ import { samePath } from './config'
 import { isExternalUrl } from './external'
 import { commitAgentCommand, generateCommitMessage } from './commitMessage'
 import { pullRequestUrl, webUrl } from './forge'
+import { azureRepoOf } from './azureDevOps'
+import { githubRepoOf } from './github'
 import {
   conflictedIn,
   defaultBranch,
@@ -225,7 +227,14 @@ export function pullRequestFor(cwd?: string): Promise<GitPullRequestResult> {
       }
     }
 
-    return { ok: true, url }
+    const forge = template
+      ? undefined
+      : azureRepoOf(repo)
+        ? 'azure'
+        : githubRepoOf(repo)
+          ? 'github'
+          : undefined
+    return { ok: true, url, branch, forge }
   }).catch(fail)
 }
 

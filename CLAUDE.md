@@ -334,12 +334,15 @@ source per organization, preferring an https remote as the credential URL. An or
 Azure item, so an org cloned both ways neither sweeps twice nor lists each pull request twice. Sources
 cache for five minutes and each source's result for `queueTtlMs` (`errorTtlMs` when it carries an
 error, so one unreachable host costs a retry every few seconds rather than disabling the cache for
-every source); the Refresh button forces both. The row menu hides the browser view while open, since
+every source), counted from when the sweep settles — an in-flight sweep is always shared, however
+long it runs; the Refresh button forces both, and one pressed mid-poll runs once the poll lands. The row menu hides the browser view while open, since
 the native view draws over any DOM menu that strays past the list.
 
 **GitHub** is one `gh api graphql` per host with two searches: `user-review-requested:@me` (direct)
 and `review-requested:@me` (which adds team requests). A hit only in the second is a team request,
 labelled with the requested teams. A request disappears once answered, so every GitHub item waits.
+Both searches sort by `updated-desc` and take `githubSearchSize`; a search whose `issueCount` exceeds
+what came back adds a note rather than silently dropping the rest.
 **Azure DevOps** goes through `withAzureToken` (`pullRequests.ts`, the same token chain and
 retry-once-on-a-cached-token as `pr:status`): `connectionData` for your id, then the **required
 reviewer groups** you belong to — the only groups the queue cares about, those a branch policy adds to
@@ -382,25 +385,50 @@ caches (`azureUsers`, `azureRequired`, `projectPolicies`) key on `azureOrganizat
 found from repo roots in sorted order, so an org cloned under both hosts keeps one origin and one
 cache entry. Every Azure call of a sweep goes through
 one `maxAzureInFlight` limiter. Notes ride in `SourceResult.notes`, separate from `error`, so they
-never shorten the cache to `errorTtlMs`. A group request renders under the teams section. A direct request waits until your vote is non-zero; a team or group
-request until the group's vote is, or you voted. Your vote on a group's behalf (`votedFor`) is not a
+never shorten the cache to `errorTtlMs`. A group request renders under the teams section. A request is listed only while it
+waits, as GitHub drops an answered request: a direct one until you answer (a non-zero vote, or
+`hasDeclined`), a team or group one until the group answers or you do. An answered pull request is
+dropped in main, so it costs no iterations call. Your vote on a group's behalf (`votedFor`) is not a
 direct request. Pull requests you created are skipped. Each source fails alone and renders as a muted
 note under the list.
 
+The list's **Mine** tab (beside **Requests**) shows your own open pull requests, carried as
+`ReviewQueueResult.mine` from the same sweep: a third GitHub search (`author:@me`, its
+`reviewDecision` the item's `verdict`) and one Azure `searchCriteria.creatorId=` search run beside the
+group lookup, its `verdict` derived by `azureVerdict` (any negative vote is `changes`; an approval
+with every required reviewer at 5 or more is `approved`; otherwise `waiting`). A failed creator search
+is a note, never a source error. Mine rows carry no seen marks and opening one writes no seen state.
+
+The action bar's pull request button **hands off to Mine** rather than opening a browser tab whenever
+`pullRequestFor` reports a `forge` (a GitHub or Azure remote; anything else still opens a tab).
+`usePullRequestHandoff` draws a pending row and asks `pr:status` for the branch with `force` (skipping
+its 45 s cache): an open pull request loads in the Reviews browser, otherwise the create page does.
+Creation is detected from the browser's own navigation, not by polling: `createdPullRequest` matches a
+`/pull/<n>` or `/pullrequest/<n>` page whose repository **name** is the create URL's (a fork's pull
+request lands upstream, and an Azure remote without a project segment redirects to one with it), and
+only once the browser has shown a page that is not a pull request — the previous page's own loading
+events would otherwise read as the new pull request. `sameRef` therefore compares name and number;
+`findPullRequest` prefers an exact repository match. A template `snow.pullRequestUrl` sets no
+`forge`, so it opens a tab as before. The pending row then waits for the sweep, forcing a refresh at
+3, 10, 30 and 60 s (GitHub's `author:@me` search lags creation) while Reviews is showing, restarting
+on return, and gives way to the real row, selected, once a match appears in `mine`. After 90 s it
+settles as `not in your list` (someone else's pull request, or a repo no source covers) but still
+opens the page. Clicking any row or the row's × drops it.
+
 Seen state lives in `~/.config/snow/reviews.json` (`{ seen: { [key]: { headSha, at } } }`, capped to
 the newest 500), the usual config lifecycle: `reviews:markSeen` writes, the watcher broadcasts
-`reviews:seenChanged`. A row is new until opened and **updated** once its head commit moves past the
-one you opened. Seen state only marks rows, it never orders them: rows sort by `activityAt` alone, so
+`reviews:seenChanged`. A row is new until opened, then dimmed as viewed (except while selected), and **updated** once its
+head commit moves past the one you opened. Seen state only marks rows, it never orders them: rows sort by `activityAt` alone, so
 opening one does not move it under the pointer. `activityAt` is an ISO string normalized on both
 forges so they compare as one list: GitHub's `updatedAt`, and for Azure (whose pull request list has
 no update time) the later of `creationDate` and the newest iteration's `createdDate` — the last push.
 That needs one iterations call per pull request, cached on key + head commit (`lastPushes`), so it is
 paid only when the head moves; a failed call falls back to `creationDate` and is not cached. `reviewModel.ts` holds the pure sectioning (you,
-teams, already reviewed, collapsed by default) and keyboard stepping.
+teams) and keyboard stepping.
 
 With `SNOW_REVIEW_MOCK` set in an unpackaged build, every sweep also appends `mockReviews()`
 (`reviewMock.ts`): raw Azure DevOps and GitHub fixtures run through the real parsers, one per
-queue state (direct, voted, required team, group-voted, voted on a group's behalf, your own, a
+queue state (direct, voted, required team, answered by the group without you, voted on a group's behalf, your own, a
 security group as required reviewer, an everyone group, a team asked by hand with no policy, a
 required group you are not in), rows opening
 `data:` fixture pages instead of real hosts, a draft whose head commit rotates every two minutes, and

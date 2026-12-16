@@ -24,6 +24,42 @@
   font-size: 14px;
 }
 
+.review-tabs {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
+
+.review-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 4px;
+  font: inherit;
+  color: var(--ui-muted-text, #a6adc8);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+
+.review-tab:hover {
+  color: var(--ui-text, #cdd6f4);
+}
+
+.review-tab-active {
+  color: var(--ui-text, #cdd6f4);
+  border-bottom-color: var(--ui-accent, #a6dcf0);
+}
+
+.review-verdict-approved {
+  color: var(--ui-success, #a6e3a1);
+}
+
+.review-verdict-changes {
+  color: var(--ui-danger, #f38ba8);
+}
+
 .review-count,
 .review-section-count {
   padding: 0 6px;
@@ -90,6 +126,18 @@
   border: none;
   border-left: 2px solid transparent;
   cursor: pointer;
+  position: relative;
+}
+
+.review-row + .review-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 1px;
+  background: var(--ui-border, #313244);
+  pointer-events: none;
 }
 
 .review-row:hover {
@@ -101,12 +149,58 @@
   border-left-color: var(--ui-accent, #a6dcf0);
 }
 
+.review-row-viewed .review-row-body,
+.review-row-viewed .review-checks {
+  opacity: 0.55;
+}
+
+.review-row-viewed:hover .review-row-body,
+.review-row-viewed:hover .review-checks {
+  opacity: 0.8;
+}
+
 .review-row-body {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.review-row-pending {
+  cursor: default;
+}
+
+.review-row-pending .review-row-body {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.review-row-pending .review-row-body:disabled {
+  cursor: default;
+}
+
+.review-row-pending .review-title {
+  font-style: italic;
+}
+
+.review-pending-dismiss {
+  flex: 0 0 auto;
+  padding: 2px 4px;
+  font: inherit;
+  color: var(--ui-muted-text, #a6adc8);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.review-pending-dismiss:hover {
+  color: inherit;
 }
 
 .review-row-top {

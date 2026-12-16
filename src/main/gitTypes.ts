@@ -159,6 +159,8 @@ export interface GitUndoResult {
 export interface GitPullRequestResult {
   ok: boolean
   url?: string
+  branch?: string
+  forge?: 'github' | 'azure'
   error?: string
   detail?: string
 }

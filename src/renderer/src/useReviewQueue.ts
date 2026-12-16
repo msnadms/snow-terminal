@@ -36,8 +36,12 @@ export function useReviewQueue(active: boolean): ReviewQueueState {
     if (!active) return
     let stopped = false
     let running = false
+    let forceNext = false
     const load = async (force: boolean): Promise<void> => {
-      if (running) return
+      if (running) {
+        forceNext ||= force
+        return
+      }
       running = true
       setLoading(true)
       try {
@@ -46,6 +50,10 @@ export function useReviewQueue(active: boolean): ReviewQueueState {
       } finally {
         running = false
         if (!stopped) setLoading(false)
+      }
+      if (forceNext && !stopped) {
+        forceNext = false
+        void load(true)
       }
     }
     loadRef.current = (force) => void load(force)

@@ -43,7 +43,7 @@ export function azureDenied(error: unknown): boolean {
 
 const unsupported: PullRequestStatus = { supported: false, pulls: {} }
 const statusCache = boundedCache<{ at: number; status: Promise<PullRequestStatus> }>(64)
-const azureTokens = new Map<string, string>()
+const azureTokens = new Map<string, Promise<string | null>>()
 
 function stdinCommand(
   file: string,
@@ -148,16 +148,25 @@ async function azureToken(
   origin: string,
   remote: string
 ): Promise<{ token: string; cached: boolean } | null> {
-  const cached = azureTokens.get(origin)
-  if (cached) return { token: cached, cached: true }
-  const host = new URL(origin).hostname
-  const token =
-    process.env.AZURE_DEVOPS_EXT_PAT?.trim() ||
-    (await credentialManagerToken(cwd, remote, host)) ||
-    (await azureCliToken())
-  if (!token) return null
-  azureTokens.set(origin, token)
-  return { token, cached: false }
+  const key = tokenKey(origin, remote)
+  let pending = azureTokens.get(key)
+  const cached = pending !== undefined
+  if (!pending) {
+    const host = new URL(origin).hostname
+    pending = (async () =>
+      process.env.AZURE_DEVOPS_EXT_PAT?.trim() ||
+      (await credentialManagerToken(cwd, remote, host)) ||
+      (await azureCliToken()))()
+    azureTokens.set(key, pending)
+  }
+  const token = await pending
+  if (token) return { token, cached }
+  if (azureTokens.get(key) === pending) azureTokens.delete(key)
+  return null
+}
+
+function tokenKey(origin: string, remote: string): string {
+  return `${origin}\n${remote}`
 }
 
 export type AzureSignedIn<T> = { ok: true; value: T } | { ok: false; error: string; detail: string }
@@ -179,7 +188,7 @@ export async function withAzureToken<T>(
     return { ok: true, value: await run(first.token) }
   } catch (error) {
     if (!(error instanceof AuthError)) throw error
-    azureTokens.delete(origin)
+    azureTokens.delete(tokenKey(origin, remote))
     if (!first.cached) return refused
   }
   const fresh = await azureToken(cwd, origin, remote)
@@ -188,7 +197,7 @@ export async function withAzureToken<T>(
     return { ok: true, value: await run(fresh.token) }
   } catch (error) {
     if (!(error instanceof AuthError)) throw error
-    azureTokens.delete(origin)
+    azureTokens.delete(tokenKey(origin, remote))
     return refused
   }
 }
@@ -294,6 +303,16 @@ async function azurePulls(
   branches: string[],
   token: string
 ): Promise<{ pulls: Record<string, PullRequestSummary | null>; failure: unknown }> {
+  const result = await azurePullsOnce(repo, branches, token)
+  if (result.failure instanceof AuthError) throw result.failure
+  return result
+}
+
+async function azurePullsOnce(
+  repo: AzureRepo,
+  branches: string[],
+  token: string
+): Promise<{ pulls: Record<string, PullRequestSummary | null>; failure: unknown }> {
   const pulls: Record<string, PullRequestSummary | null> = Object.create(null)
   let failure: unknown = null
   let next = 0
@@ -311,41 +330,17 @@ async function azurePulls(
   return { pulls, failure }
 }
 
-const notSignedIn: PullRequestStatus = {
-  supported: true,
-  error: 'Not signed in to Azure DevOps',
-  detail: azureSignIn,
-  pulls: {}
-}
-
 async function azureStatus(
   cwd: string,
   repo: AzureRepo,
   remote: string,
   branches: string[]
 ): Promise<PullRequestStatus> {
-  const first = await azureToken(cwd, repo.origin, remote)
-  if (!first) return notSignedIn
-
-  let { pulls, failure } = await azurePulls(repo, branches, first.token)
-  if (failure instanceof AuthError && first.cached) {
-    azureTokens.delete(repo.origin)
-    const fresh = await azureToken(cwd, repo.origin, remote)
-    if (!fresh) return notSignedIn
-    const retry = await azurePulls(repo, branches, fresh.token)
-    pulls = retry.pulls
-    failure = retry.failure
-  }
-
-  if (failure instanceof AuthError) {
-    azureTokens.delete(repo.origin)
-    return {
-      supported: true,
-      error: 'Azure DevOps refused the sign-in',
-      detail: azureSignIn,
-      pulls: {}
-    }
-  }
+  const result = await withAzureToken(cwd, repo.origin, remote, (token) =>
+    azurePulls(repo, branches, token)
+  )
+  if (!result.ok) return { supported: true, error: result.error, detail: result.detail, pulls: {} }
+  const { pulls, failure } = result.value
   if (failure)
     return {
       supported: true,
@@ -391,29 +386,35 @@ async function githubStatus(repo: GithubRepo, branches: string[]): Promise<PullR
       Object.assign(pulls, githubPulls(JSON.parse(await gh(args)), batch))
     }
   } catch (error) {
-    const message = errorText(error)
-    if (message === 'gh-missing')
-      return {
-        supported: true,
-        error: 'GitHub CLI not found',
-        detail: 'snow reads GitHub pull requests through gh. Install it and run gh auth login.',
-        pulls: {}
-      }
-    if (/auth login|not logged in|authentication|bad credentials/i.test(message))
-      return {
-        supported: true,
-        error: 'Not signed in to GitHub',
-        detail: `Run gh auth login${repo.host === 'github.com' ? '' : ` --hostname ${repo.host}`}.`,
-        pulls: {}
-      }
-    return {
-      supported: true,
-      error: 'Could not read pull requests from GitHub',
-      detail: message,
-      pulls
-    }
+    const { signedOut, ...problem } = githubProblem(
+      repo.host,
+      error,
+      'Could not read pull requests from GitHub'
+    )
+    return { supported: true, ...problem, pulls: signedOut ? {} : pulls }
   }
   return { supported: true, pulls }
+}
+
+export function githubProblem(
+  host: string,
+  error: unknown,
+  fallback: string
+): { error: string; detail: string; signedOut: boolean } {
+  const message = errorText(error)
+  if (message === 'gh-missing')
+    return {
+      error: 'GitHub CLI not found',
+      detail: 'snow reads GitHub pull requests through gh. Install it and run gh auth login.',
+      signedOut: true
+    }
+  if (/auth login|not logged in|authentication|bad credentials/i.test(message))
+    return {
+      error: 'Not signed in to GitHub',
+      detail: `Run gh auth login${host === 'github.com' ? '' : ` --hostname ${host}`}.`,
+      signedOut: true
+    }
+  return { error: fallback, detail: message, signedOut: false }
 }
 
 async function lookup(cwd: string, branches: string[]): Promise<PullRequestStatus> {
@@ -434,10 +435,14 @@ async function lookup(cwd: string, branches: string[]): Promise<PullRequestStatu
   return unsupported
 }
 
-export function pullRequestStatus(cwd: string, branches: string[]): Promise<PullRequestStatus> {
+export function pullRequestStatus(
+  cwd: string,
+  branches: string[],
+  force = false
+): Promise<PullRequestStatus> {
   const key = `${cwd}\0${branches.join('\0')}`
   const cached = statusCache.get(key)
-  if (cached && Date.now() - cached.at < statusTtlMs) return cached.status
+  if (!force && cached && Date.now() - cached.at < statusTtlMs) return cached.status
   const status = lookup(cwd, branches).catch((error): PullRequestStatus => ({
     supported: true,
     error: 'Could not read pull requests',
@@ -453,14 +458,14 @@ export function pullRequestStatus(cwd: string, branches: string[]): Promise<Pull
 }
 
 export function registerPullRequestHandlers(): void {
-  ipcMain.handle('pr:status', (_event, cwd: unknown, branches: unknown) => {
+  ipcMain.handle('pr:status', (_event, cwd: unknown, branches: unknown, force: unknown) => {
     if (typeof cwd !== 'string' || !cwd || !Array.isArray(branches)) return unsupported
     const all = [
       ...new Set(branches.filter((b): b is string => typeof b === 'string' && b.trim() !== ''))
     ].sort()
     const names = all.slice(0, maxBranches)
     if (names.length === 0) return unsupported
-    const status = pullRequestStatus(cwd, names)
+    const status = pullRequestStatus(cwd, names, force === true)
     if (all.length === names.length) return status
     return status.then((result) =>
       !result.supported || result.error

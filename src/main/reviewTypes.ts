@@ -1,6 +1,8 @@
 export type ReviewForge = 'github' | 'azure'
 export type ReviewChecks = 'passed' | 'pending' | 'failed'
 
+export type ReviewVerdict = 'approved' | 'changes' | 'waiting'
+
 export type ReviewRequest = { kind: 'you' } | { kind: 'team'; team: string }
 
 export interface ReviewItem {
@@ -16,8 +18,8 @@ export interface ReviewItem {
   draft: boolean
   activityAt: string
   requests: ReviewRequest[]
-  waiting: boolean
   checks: ReviewChecks | null
+  verdict?: ReviewVerdict | null
 }
 
 export interface ReviewSourceError {
@@ -28,6 +30,7 @@ export interface ReviewSourceError {
 
 export interface ReviewQueueResult {
   items: ReviewItem[]
+  mine: ReviewItem[]
   errors: ReviewSourceError[]
   at: number
 }

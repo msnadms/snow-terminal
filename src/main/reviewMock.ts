@@ -1,8 +1,10 @@
 import {
+  azureAuthoredItems,
   azureMembershipOf,
   azureRequiredGroups,
   azureRequiredReviewerIds,
   azureReviewItems,
+  githubAuthoredItems,
   githubReviewItems,
   type AzureTeam
 } from './reviewItems'
@@ -97,10 +99,12 @@ function azurePulls(now: number): Record<string, unknown>[] {
   })
   return [
     azurePull(101, 'Add retry policy to invoice export', [you(0)]),
-    azurePull(102, 'Bump Azure.Identity to 1.13', [you(10)]),
+    azurePull(102, 'You already voted (never listed)', [you(10)]),
     azurePull(103, 'Checkout: move address form to new layout', [team('mock-team-web', 'Web', 0)]),
-    azurePull(104, 'Rate limit the refunds endpoint', [team('mock-team-api', 'API', 5)]),
-    azurePull(105, 'Fix focus trap in cart drawer', [
+    azurePull(104, 'Group answered by someone else (never listed)', [
+      team('mock-team-api', 'API', 5)
+    ]),
+    azurePull(105, 'You voted for the group (never listed)', [
       team('mock-team-web', 'Web', 0),
       { ...you(10), votedFor: [{ id: 'mock-team-web' }] }
     ]),
@@ -108,7 +112,9 @@ function azurePulls(now: number): Record<string, unknown>[] {
       isDraft: true,
       lastMergeSourceCommit: { commitId: `rotating-${Math.floor(now / rotateMs)}` }
     }),
-    azurePull(107, 'My own change (never listed)', [you(0)], { createdBy: { id: me } }),
+    azurePull(107, 'Retire the legacy invoice renderer (yours, waiting)', [you(0)], {
+      createdBy: { id: me, displayName: 'You' }
+    }),
     azurePull(108, 'Rotate the payments signing key', [
       { ...team('mock-group-reviewers', 'Code Reviewers', 0), isRequired: true }
     ]),
@@ -120,7 +126,19 @@ function azurePulls(now: number): Record<string, unknown>[] {
     ]),
     azurePull(111, 'Required group you are not in (never listed)', [
       { ...team('mock-group-dba', 'DBA', 0), isRequired: true }
-    ])
+    ]),
+    azurePull(
+      112,
+      'Split the refunds service (yours, changes requested)',
+      [{ id: 'author-1', displayName: 'Ana Souza', vote: -5 }],
+      { createdBy: { id: me, displayName: 'You' } }
+    ),
+    azurePull(
+      113,
+      'Cache tax rates per region (yours, approved)',
+      [{ ...team('mock-group-reviewers', 'Code Reviewers', 10), isRequired: true }],
+      { createdBy: { id: me, displayName: 'You' } }
+    )
   ]
 }
 
@@ -151,7 +169,22 @@ function githubBody(): unknown {
     reviewRequests: { nodes: [{ requestedReviewer: { __typename: 'Team', name: 'frontend' } }] }
   })
   const draft = githubPull(43, 'Experiment: edge-rendered search', 'FAILURE', { isDraft: true })
-  return { data: { direct: { nodes: [direct] }, requested: { nodes: [direct, team, draft] } } }
+  const yours = { author: { login: 'you' } }
+  const approved = githubPull(44, 'Add sitemap generation (yours, approved)', 'SUCCESS', {
+    ...yours,
+    reviewDecision: 'APPROVED'
+  })
+  const changes = githubPull(45, 'Rework cart totals (yours, changes requested)', 'FAILURE', {
+    ...yours,
+    reviewDecision: 'CHANGES_REQUESTED'
+  })
+  return {
+    data: {
+      direct: { nodes: [direct] },
+      requested: { nodes: [direct, team, draft] },
+      mine: { nodes: [approved, changes] }
+    }
+  }
 }
 
 function escapeHtml(value: string): string {
@@ -165,7 +198,7 @@ export function mockPage(item: ReviewItem): string {
   const rows: [string, string][] = [
     ['Author', item.author],
     ['Requested from', requests],
-    ['Waiting on you', item.waiting ? 'yes' : 'no'],
+    ['Review status', item.verdict ?? 'n/a'],
     ['Draft', item.draft ? 'yes' : 'no'],
     ['Checks', item.checks ?? 'none'],
     ['Head', item.headSha]
@@ -187,14 +220,23 @@ export function mockPage(item: ReviewItem): string {
 
 export function mockReviews(now = Date.now()): {
   items: ReviewItem[]
+  mine: ReviewItem[]
   errors: ReviewSourceError[]
 } {
+  const pulls = azurePulls(now)
+  const github = githubBody()
+  const withPage = (item: ReviewItem): ReviewItem => ({ ...item, url: mockPage(item) })
   const items = [
-    ...azureReviewItems(origin, azurePulls(now), me, mockGroups()),
-    ...githubReviewItems(githubBody(), githubHost)
-  ].map((item) => ({ ...item, url: mockPage(item) }))
+    ...azureReviewItems(origin, pulls, me, mockGroups()),
+    ...githubReviewItems(github, githubHost)
+  ].map(withPage)
+  const mine = [
+    ...azureAuthoredItems(origin, pulls, me),
+    ...githubAuthoredItems(github, githubHost)
+  ].map(withPage)
   return {
     items,
+    mine,
     errors: [
       {
         source: 'github.example.com',

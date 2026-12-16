@@ -1,7 +1,7 @@
 import { azureRepoOf } from './azureDevOps'
 import { webUrl } from './forge'
 import { githubFailure, githubRepoOf } from './github'
-import type { ReviewChecks, ReviewItem, ReviewRequest } from './reviewTypes'
+import type { ReviewChecks, ReviewItem, ReviewRequest, ReviewVerdict } from './reviewTypes'
 
 type Json = Record<string, unknown>
 
@@ -87,13 +87,16 @@ export function reviewSourcesOf(remotes: { cwd: string; remote: string }[]): Rev
   return [...github.values(), ...azure.values()]
 }
 
-const searchFilter = 'is:pr is:open archived:false'
+const searchFilter = 'is:pr is:open archived:false sort:updated-desc'
+
+export const githubSearchSize = 50
 
 export const githubReviewQuery = `query {
-direct: search(query: "${searchFilter} user-review-requested:@me", type: ISSUE, first: 50) { nodes { ...pull } }
-requested: search(query: "${searchFilter} review-requested:@me", type: ISSUE, first: 50) { nodes { ...pull } }
+direct: search(query: "${searchFilter} user-review-requested:@me", type: ISSUE, first: ${githubSearchSize}) { issueCount nodes { ...pull } }
+requested: search(query: "${searchFilter} review-requested:@me", type: ISSUE, first: ${githubSearchSize}) { issueCount nodes { ...pull } }
+mine: search(query: "${searchFilter} author:@me", type: ISSUE, first: ${githubSearchSize}) { issueCount nodes { ...pull } }
 }
-fragment pull on PullRequest { number title url isDraft updatedAt headRefOid
+fragment pull on PullRequest { number title url isDraft updatedAt headRefOid reviewDecision
 author { login }
 repository { nameWithOwner }
 reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on Team { name } } } }
@@ -121,40 +124,81 @@ function githubTeams(pull: Json): string[] {
     .filter(Boolean)
 }
 
+type GithubSearch = 'direct' | 'requested' | 'mine'
+
+export function githubReviewTruncated(
+  body: unknown,
+  searches: GithubSearch[] = ['direct', 'requested']
+): boolean {
+  const data = record(record(body)?.data)
+  return searches.some((name) => {
+    const search = data?.[name]
+    const count = record(search)?.issueCount
+    const returned = record(search)?.nodes
+    return typeof count === 'number' && count > (Array.isArray(returned) ? returned.length : 0)
+  })
+}
+
+const reviewDecisions: Record<string, ReviewVerdict> = {
+  APPROVED: 'approved',
+  CHANGES_REQUESTED: 'changes',
+  REVIEW_REQUIRED: 'waiting'
+}
+
+function githubItem(pull: Json, host: string, url: string, number: number): ReviewItem {
+  const repo = text(record(pull.repository)?.nameWithOwner)
+  return {
+    key: `github:${host}/${repo}#${number}`,
+    forge: 'github',
+    source: host,
+    repo,
+    number,
+    title: text(pull.title),
+    author: text(record(pull.author)?.login),
+    url,
+    headSha: text(pull.headRefOid),
+    draft: pull.isDraft === true,
+    activityAt: isoTime(pull.updatedAt),
+    requests: [],
+    checks: githubChecks(pull)
+  }
+}
+
+function githubPulls(
+  pulls: Json[],
+  build: (pull: Json, url: string, number: number) => ReviewItem
+): ReviewItem[] {
+  const items = new Map<string, ReviewItem>()
+  for (const pull of pulls) {
+    const url = text(pull.url)
+    if (!url.startsWith('https://') || typeof pull.number !== 'number' || items.has(url)) continue
+    items.set(url, build(pull, url, pull.number))
+  }
+  return [...items.values()]
+}
+
 export function githubReviewItems(body: unknown, host: string): ReviewItem[] {
   const root = record(body)
   const data = record(root?.data)
   if (!record(data?.direct) && !record(data?.requested)) throw new Error(githubFailure(root))
   const direct = new Set(nodes(data?.direct).map((pull) => text(pull.url)))
-  const items = new Map<string, ReviewItem>()
-  for (const pull of [...nodes(data?.direct), ...nodes(data?.requested)]) {
-    const url = text(pull.url)
-    if (!url.startsWith('https://') || typeof pull.number !== 'number' || items.has(url)) continue
-    const repo = text(record(pull.repository)?.nameWithOwner)
+  return githubPulls([...nodes(data?.direct), ...nodes(data?.requested)], (pull, url, number) => {
     const requests: ReviewRequest[] = direct.has(url)
       ? [{ kind: 'you' }]
       : (githubTeams(pull).length ? githubTeams(pull) : ['a team']).map((team) => ({
           kind: 'team',
           team
         }))
-    items.set(url, {
-      key: `github:${host}/${repo}#${pull.number}`,
-      forge: 'github',
-      source: host,
-      repo,
-      number: pull.number,
-      title: text(pull.title),
-      author: text(record(pull.author)?.login),
-      url,
-      headSha: text(pull.headRefOid),
-      draft: pull.isDraft === true,
-      activityAt: isoTime(pull.updatedAt),
-      requests,
-      waiting: true,
-      checks: githubChecks(pull)
-    })
-  }
-  return [...items.values()]
+    return { ...githubItem(pull, host, url, number), requests }
+  })
+}
+
+export function githubAuthoredItems(body: unknown, host: string): ReviewItem[] {
+  const data = record(record(body)?.data)
+  return githubPulls(nodes(data?.mine), (pull, url, number) => ({
+    ...githubItem(pull, host, url, number),
+    verdict: reviewDecisions[text(pull.reviewDecision)] ?? null
+  }))
 }
 
 export function azureConnectionUrl(origin: string): string {
@@ -170,9 +214,16 @@ export function azurePoliciesUrl(origin: string, project: string, continuation?:
 
 export const reviewerPageSize = 100
 
-export function azureReviewerPullsUrl(origin: string, reviewerId: string, skip = 0): string {
+export type AzurePullCriterion = 'reviewerId' | 'creatorId'
+
+export function azurePullsUrl(
+  origin: string,
+  criterion: AzurePullCriterion,
+  id: string,
+  skip = 0
+): string {
   const page = skip > 0 ? `&$skip=${skip}` : ''
-  return `${origin}/_apis/git/pullrequests?searchCriteria.reviewerId=${encodeURIComponent(reviewerId)}&searchCriteria.status=active&$top=${reviewerPageSize}${page}&api-version=7.1`
+  return `${origin}/_apis/git/pullrequests?searchCriteria.${criterion}=${encodeURIComponent(id)}&searchCriteria.status=active&$top=${reviewerPageSize}${page}&api-version=7.1`
 }
 
 export function azureUserId(body: unknown): string | null {
@@ -236,8 +287,57 @@ export function azureRequiredGroups(identities: unknown, memberOf: string[]): Az
   return [...groups.values()]
 }
 
+function answered(reviewer: Json): boolean {
+  return (typeof reviewer.vote === 'number' && reviewer.vote !== 0) || reviewer.hasDeclined === true
+}
+
 function votedForGroup(reviewer: Json): boolean {
   return Array.isArray(reviewer.votedFor) && reviewer.votedFor.length > 0
+}
+
+function azureItem(origin: string, pull: Json): ReviewItem | null {
+  const number = pull.pullRequestId
+  if (typeof number !== 'number' || pull.status !== 'active') return null
+  const repository = record(pull.repository)
+  const project = text(record(repository?.project)?.name)
+  const name = text(repository?.name)
+  if (!project || !name) return null
+  return {
+    key: `azure:${azureOrganization(origin)}/${project}/${name}#${number}`,
+    forge: 'azure',
+    source: origin,
+    repo: `${project}/${name}`,
+    number,
+    title: text(pull.title),
+    author: text(record(pull.createdBy)?.displayName),
+    url: `${origin}/${encodeURIComponent(project)}/_git/${encodeURIComponent(name)}/pullrequest/${number}`,
+    headSha: text(record(pull.lastMergeSourceCommit)?.commitId),
+    draft: pull.isDraft === true,
+    activityAt: isoTime(pull.creationDate),
+    requests: [],
+    checks: null
+  }
+}
+
+export function azureVerdict(pull: Json): ReviewVerdict {
+  const reviewers = list(pull.reviewers)
+  const votes = reviewers.map((reviewer) => (typeof reviewer.vote === 'number' ? reviewer.vote : 0))
+  if (votes.some((vote) => vote < 0)) return 'changes'
+  const required = reviewers.filter((reviewer) => reviewer.isRequired === true)
+  const approves = (reviewer: Json): boolean =>
+    typeof reviewer.vote === 'number' && reviewer.vote >= 5
+  return reviewers.some(approves) && required.every(approves) ? 'approved' : 'waiting'
+}
+
+export function azureAuthoredItems(origin: string, pulls: Json[], me: string): ReviewItem[] {
+  const items = new Map<string, ReviewItem>()
+  for (const pull of pulls) {
+    if (!sameId(record(pull.createdBy)?.id, me)) continue
+    const item = azureItem(origin, pull)
+    if (!item || items.has(item.key)) continue
+    items.set(item.key, { ...item, verdict: azureVerdict(pull) })
+  }
+  return [...items.values()]
 }
 
 export function azureReviewItems(
@@ -248,15 +348,10 @@ export function azureReviewItems(
 ): ReviewItem[] {
   const items = new Map<string, ReviewItem>()
   for (const pull of pulls) {
-    const number = pull.pullRequestId
-    if (typeof number !== 'number' || pull.status !== 'active') continue
     if (sameId(record(pull.createdBy)?.id, me)) continue
-    const repository = record(pull.repository)
-    const project = text(record(repository?.project)?.name)
-    const name = text(repository?.name)
-    if (!project || !name) continue
-    const key = `azure:${azureOrganization(origin)}/${project}/${name}#${number}`
-    if (items.has(key)) continue
+    const item = azureItem(origin, pull)
+    if (!item || items.has(item.key)) continue
+    const key = item.key
 
     const reviewers = list(pull.reviewers)
     const mine = reviewers.find((reviewer) => sameId(reviewer.id, me))
@@ -271,25 +366,10 @@ export function azureReviewItems(
     }
     if (requests.length === 0) continue
 
-    const myVote = typeof mine?.vote === 'number' ? mine.vote : 0
-    const waiting = myVote === 0 && (direct || teamEntries.some((entry) => (entry.vote ?? 0) === 0))
+    if (mine !== undefined && answered(mine)) continue
+    if (!direct && teamEntries.every(answered)) continue
 
-    items.set(key, {
-      key,
-      forge: 'azure',
-      source: origin,
-      repo: `${project}/${name}`,
-      number,
-      title: text(pull.title),
-      author: text(record(pull.createdBy)?.displayName),
-      url: `${origin}/${encodeURIComponent(project)}/_git/${encodeURIComponent(name)}/pullrequest/${number}`,
-      headSha: text(record(pull.lastMergeSourceCommit)?.commitId),
-      draft: pull.isDraft === true,
-      activityAt: isoTime(pull.creationDate),
-      requests,
-      waiting,
-      checks: null
-    })
+    items.set(key, { ...item, requests })
   }
   return [...items.values()]
 }

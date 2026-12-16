@@ -6,10 +6,18 @@ import { boundedCache } from './cache'
 import { broadcast, configDir, expandHome, watchConfigFile, writeDefaultConfig } from './config'
 import { errorText, gitFor, remoteName } from './gitCore'
 import { discoveryState } from './gitWatch'
-import { azureDenied, azureGet, azureGetPage, gh, withAzureToken } from './pullRequests'
+import {
+  azureDenied,
+  azureGet,
+  azureGetPage,
+  gh,
+  githubProblem,
+  withAzureToken
+} from './pullRequests'
 import { readRecords } from './registry'
 import { mockReviews } from './reviewMock'
 import {
+  azureAuthoredItems,
   azureConnectionUrl,
   azureIdentitiesUrl,
   azureIterationsUrl,
@@ -19,15 +27,19 @@ import {
   azureOrganization,
   azurePoliciesUrl,
   azureRequiredGroups,
+  azurePullsUrl,
   azureRequiredReviewerIds,
-  azureReviewerPullsUrl,
   azureReviewItems,
   azureUserId,
+  githubAuthoredItems,
   githubReviewItems,
   githubReviewQuery,
+  githubReviewTruncated,
+  githubSearchSize,
   reviewerPageSize,
   reviewSourcesOf,
   withActivity,
+  type AzurePullCriterion,
   type AzureTeam,
   type ReviewSource
 } from './reviewItems'
@@ -49,6 +61,7 @@ const maxLastPushes = 1000
 
 interface SourceResult {
   items: ReviewItem[]
+  mine?: ReviewItem[]
   error?: ReviewSourceError
   notes?: ReviewSourceError[]
 }
@@ -99,31 +112,34 @@ function sources(force: boolean): Promise<ReviewSource[]> {
   return entry.sources
 }
 
-function githubError(host: string, error: unknown): ReviewSourceError {
-  const message = errorText(error)
-  if (message === 'gh-missing')
-    return {
-      source: host,
-      error: 'GitHub CLI not found',
-      detail: 'snow reads GitHub pull requests through gh. Install it and run gh auth login.'
-    }
-  if (/auth login|not logged in|authentication|bad credentials/i.test(message))
-    return {
-      source: host,
-      error: 'Not signed in to GitHub',
-      detail: `Run gh auth login${host === 'github.com' ? '' : ` --hostname ${host}`}.`
-    }
-  return { source: host, error: 'Could not read review requests from GitHub', detail: message }
-}
-
 async function githubSource(host: string): Promise<SourceResult> {
   try {
     const body = JSON.parse(
       await gh(['api', 'graphql', '--hostname', host, '-f', `query=${githubReviewQuery}`])
     ) as unknown
-    return { items: githubReviewItems(body, host) }
+    const items = githubReviewItems(body, host)
+    const mine = githubAuthoredItems(body, host)
+    const notes: ReviewSourceError[] = []
+    if (githubReviewTruncated(body))
+      notes.push({
+        source: host,
+        error: 'Some review requests may be missing',
+        detail: `GitHub found more than ${githubSearchSize} pull requests for a review search, so only the most recently updated are listed.`
+      })
+    if (githubReviewTruncated(body, ['mine']))
+      notes.push({
+        source: host,
+        error: 'Some of your pull requests may be missing',
+        detail: `You have more than ${githubSearchSize} open pull requests, so only the most recently updated are listed.`
+      })
+    return { items, mine, notes }
   } catch (error) {
-    return { items: [], error: githubError(host, error) }
+    const { error: message, detail } = githubProblem(
+      host,
+      error,
+      'Could not read review requests from GitHub'
+    )
+    return { items: [], error: { source: host, error: message, detail } }
   }
 }
 
@@ -216,6 +232,18 @@ async function projectReviewerIds(
   return read
 }
 
+class ExpiredToken extends Error {
+  constructor(readonly refusal: unknown) {
+    super('Azure DevOps token expired')
+  }
+}
+
+class CheckedRefusal extends Error {
+  constructor(readonly refusal: unknown) {
+    super('Azure DevOps refused every project')
+  }
+}
+
 interface RequiredLookup {
   groups: AzureTeam[]
   incomplete: string[]
@@ -255,10 +283,10 @@ async function lookupRequiredGroups(
   })
   if (refusals.length > 0) {
     const expired = await expiredToken(origin, token)
-    if (expired) throw expired
+    if (expired) throw new ExpiredToken(expired)
   }
   if (projects.length > 0 && refusals.length + failures.length === projects.length)
-    throw failures[0] ?? refusals[0]
+    throw failures.length > 0 ? failures[0] : new CheckedRefusal(refusals[0])
   const failed = failures.length > 0
   ids.delete(me.toLowerCase())
   if (ids.size === 0) return { groups: [], incomplete, failed }
@@ -311,8 +339,9 @@ async function requiredGroups(
     azureRequired.set(org, { until, projects: key, groups, note })
     return { groups, note }
   } catch (error) {
-    if (azureDenied(error)) {
-      const expired = await expiredToken(origin, token)
+    if (error instanceof ExpiredToken) throw error.refusal
+    if (error instanceof CheckedRefusal || azureDenied(error)) {
+      const expired = error instanceof CheckedRefusal ? null : await expiredToken(origin, token)
       if (expired) throw expired
       azureRequired.set(org, {
         until: Infinity,
@@ -376,12 +405,13 @@ interface ReviewerPulls {
 async function reviewerPulls(
   origin: string,
   reviewerId: string,
-  token: string
+  token: string,
+  criterion: AzurePullCriterion = 'reviewerId'
 ): Promise<ReviewerPulls> {
   const pulls: ReturnType<typeof listOf> = []
   for (let page = 0; page < maxReviewerPages; page++) {
     const batch = listOf(
-      await limitedGet(azureReviewerPullsUrl(origin, reviewerId, page * reviewerPageSize), token)
+      await limitedGet(azurePullsUrl(origin, criterion, reviewerId, page * reviewerPageSize), token)
     )
     pulls.push(...batch)
     if (batch.length < reviewerPageSize) return { pulls, truncated: false }
@@ -396,6 +426,9 @@ async function azureItems(
 ): Promise<SourceResult> {
   const me = await azureMe(origin, token)
   const mine = await reviewerPulls(origin, me, token)
+  const authoredLookup = reviewerPulls(origin, me, token, 'creatorId').catch((error: unknown) =>
+    azureDenied(error) ? ('denied' as const) : errorText(error)
+  )
   const { groups, note } = await requiredGroups(origin, projects, me, token)
   const searched = groups.slice(0, maxGroupSearches)
   const answers = await Promise.all(
@@ -405,14 +438,35 @@ async function azureItems(
       )
     )
   )
-  if (answers.includes('denied')) {
+  const authored = await authoredLookup
+  if (answers.includes('denied') || authored === 'denied') {
     const expired = await expiredToken(origin, token)
     if (expired) throw expired
   }
   const others = answers.map((answer) => (answer === 'denied' ? null : answer))
   const pulls = [...mine.pulls, ...others.flatMap((list) => list?.pulls ?? [])]
-  const items = await withLastPush(azureReviewItems(origin, pulls, me, groups), token)
+  const [items, mineItems] = await Promise.all([
+    withLastPush(azureReviewItems(origin, pulls, me, groups), token),
+    typeof authored === 'string'
+      ? []
+      : withLastPush(azureAuthoredItems(origin, authored.pulls, me), token)
+  ])
   const notes: ReviewSourceError[] = note ? [note] : []
+  if (typeof authored === 'string')
+    notes.push({
+      source: origin,
+      error: 'Your pull requests could not be read',
+      detail:
+        authored === 'denied'
+          ? 'The Azure DevOps credential cannot search pull requests by creator.'
+          : authored
+    })
+  else if (authored.truncated)
+    notes.push({
+      source: origin,
+      error: 'Some of your pull requests may be missing',
+      detail: `You have more than ${maxReviewerPages * reviewerPageSize} active pull requests, so the rest are not listed.`
+    })
   if (groups.length > searched.length)
     notes.push({
       source: origin,
@@ -432,7 +486,7 @@ async function azureItems(
       error: 'Some group requests could not be read',
       detail: `${failed} of ${groups.length} required reviewer group lookups failed, so pull requests waiting on them may be missing until a later sweep.`
     })
-  return { items, notes }
+  return { items, mine: mineItems, notes }
 }
 
 async function azureSource(source: ReviewSource & { kind: 'azure' }): Promise<SourceResult> {
@@ -458,8 +512,7 @@ async function azureSource(source: ReviewSource & { kind: 'azure' }): Promise<So
 }
 
 interface CachedSource {
-  at: number
-  failed: boolean
+  until: number
   result: Promise<SourceResult>
 }
 
@@ -474,17 +527,14 @@ function sourceKey(source: ReviewSource): string {
 function sourceResult(source: ReviewSource, force: boolean): Promise<SourceResult> {
   const key = sourceKey(source)
   const cached = sourceResults.get(key)
-  const ttl = cached?.failed ? errorTtlMs : queueTtlMs
-  if (!force && cached && Date.now() - cached.at < ttl) return cached.result
+  if (!force && cached && Date.now() < cached.until) return cached.result
   const entry: CachedSource = {
-    at: Date.now(),
-    failed: false,
+    until: Infinity,
     result: source.kind === 'github' ? githubSource(source.host) : azureSource(source)
   }
   sourceResults.set(key, entry)
   void entry.result.then((result) => {
-    entry.at = Date.now()
-    entry.failed = result.error !== undefined
+    entry.until = Date.now() + (result.error ? errorTtlMs : queueTtlMs)
   })
   return entry.result
 }
@@ -500,9 +550,12 @@ export async function reviewQueue(force: boolean): Promise<ReviewQueueResult> {
   for (const key of sourceResults.keys()) if (!keys.has(key)) sourceResults.delete(key)
   const results = await Promise.all(listed.map((source) => sourceResult(source, force)))
   const mock =
-    !app.isPackaged && process.env.SNOW_REVIEW_MOCK ? mockReviews() : { items: [], errors: [] }
+    !app.isPackaged && process.env.SNOW_REVIEW_MOCK
+      ? mockReviews()
+      : { items: [], mine: [], errors: [] }
   return {
     items: [...results.flatMap((result) => result.items), ...mock.items],
+    mine: [...results.flatMap((result) => result.mine ?? []), ...mock.mine],
     errors: [
       ...results.flatMap((result) => [
         ...(result.error ? [result.error] : []),
