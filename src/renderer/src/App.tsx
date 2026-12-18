@@ -781,7 +781,8 @@ function App(): React.JSX.Element {
     window.api.snowconfig.removeCommand(item.presetIndex, item.index)
   }, [])
 
-  const panelHidden = gitPane.collapsed || activeId === 'home'
+  const panelless = activeId === 'home' || activeId === 'reviews'
+  const panelHidden = gitPane.collapsed || panelless
 
   const showTour =
     !tourSeen && !tourDismissed && activeTab?.kind === 'shell' && repos != null && repos.length > 0
@@ -1208,7 +1209,7 @@ function App(): React.JSX.Element {
               }}
             />
           </PaneBoundary>
-          {gitPane.collapsed && activeId !== 'home' && (
+          {gitPane.collapsed && !panelless && (
             <PanelRestore
               className="panel-restore-git"
               label={'\u{f0797}'}

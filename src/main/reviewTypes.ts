@@ -1,6 +1,8 @@
 export type ReviewForge = 'github' | 'azure'
 export type ReviewChecks = 'passed' | 'pending' | 'failed'
 
+export type ReviewReload = 'cached' | 'recheck' | 'refresh'
+
 export type ReviewVerdict = 'approved' | 'changes' | 'waiting'
 
 export type ReviewRequest = { kind: 'you' } | { kind: 'team'; team: string }

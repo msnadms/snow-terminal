@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { app, ipcMain } from 'electron'
-import { listOf } from './azureDevOps'
+import { evaluationsUrl, listOf } from './azureDevOps'
 import { boundedCache } from './cache'
 import { broadcast, configDir, expandHome, watchConfigFile, writeDefaultConfig } from './config'
 import { errorText, gitFor, remoteName } from './gitCore'
@@ -10,24 +10,31 @@ import {
   azureDenied,
   azureGet,
   azureGetPage,
+  forgetAzureTokens,
   gh,
   githubProblem,
+  refusedScope,
+  refusedToken,
   withAzureToken
 } from './pullRequests'
 import { readRecords } from './registry'
 import { mockReviews } from './reviewMock'
 import {
   azureAuthoredItems,
+  azureChecks,
   azureConnectionUrl,
   azureIdentitiesUrl,
+  azureItemProject,
   azureIterationsUrl,
   azureLastPush,
+  azureProjectIds,
   azureMembershipOf,
   azureMembershipUrl,
   azureOrganization,
   azurePoliciesUrl,
   azureRequiredGroups,
   azurePullsUrl,
+  createdSince,
   azureRequiredReviewerIds,
   azureReviewItems,
   azureUserId,
@@ -43,8 +50,15 @@ import {
   type AzureTeam,
   type ReviewSource
 } from './reviewItems'
-import type { ReviewItem, ReviewQueueResult, ReviewSeenMap, ReviewSourceError } from './reviewTypes'
-import { presetDirs } from './snowconfig'
+import type {
+  ReviewChecks,
+  ReviewItem,
+  ReviewQueueResult,
+  ReviewReload,
+  ReviewSeenMap,
+  ReviewSourceError
+} from './reviewTypes'
+import { activeReviewCutoff, presetDirs } from './snowconfig'
 
 const queueTtlMs = 25_000
 const errorTtlMs = 10_000
@@ -58,8 +72,10 @@ const maxReviewerPages = 10
 const maxGroupSearches = 20
 const maxSeen = 500
 const maxLastPushes = 1000
+const settledChecksTtlMs = 5 * 60_000
+const noChecksQuietMs = 10 * 60_000
 
-interface SourceResult {
+export interface SourceResult {
   items: ReviewItem[]
   mine?: ReviewItem[]
   error?: ReviewSourceError
@@ -115,7 +131,14 @@ function sources(force: boolean): Promise<ReviewSource[]> {
 async function githubSource(host: string): Promise<SourceResult> {
   try {
     const body = JSON.parse(
-      await gh(['api', 'graphql', '--hostname', host, '-f', `query=${githubReviewQuery}`])
+      await gh([
+        'api',
+        'graphql',
+        '--hostname',
+        host,
+        '-f',
+        `query=${githubReviewQuery(activeReviewCutoff())}`
+      ])
     ) as unknown
     const items = githubReviewItems(body, host)
     const mine = githubAuthoredItems(body, host)
@@ -152,7 +175,7 @@ async function expiredToken(origin: string, token: string): Promise<unknown> {
     await limitedGet(azureConnectionUrl(origin), token)
     return null
   } catch (error) {
-    return azureDenied(error) ? error : null
+    return azureDenied(error) ? refusedToken(error) : null
   }
 }
 
@@ -376,23 +399,67 @@ async function azureMe(origin: string, token: string): Promise<string> {
   const org = azureOrganization(origin)
   const cached = azureUsers.get(org)
   if (cached) return cached
-  const me = azureUserId(await limitedGet(azureConnectionUrl(origin), token))
+  const me = azureUserId(
+    await limitedGet(azureConnectionUrl(origin), token).catch((error: unknown) => {
+      throw azureDenied(error) ? refusedToken(error) : error
+    })
+  )
   if (!me) throw new Error('Azure DevOps did not say who is signed in')
   azureUsers.set(org, me)
   return me
 }
 
 const lastPushes = boundedCache<string>(maxLastPushes)
+const settledChecks = boundedCache<{ at: number; checks: ReviewChecks | null }>(maxLastPushes)
 
-function withLastPush(items: ReviewItem[], token: string): Promise<ReviewItem[]> {
+async function lastPush(item: ReviewItem, token: string): Promise<string> {
+  const key = `${item.key}@${item.headSha}`
+  const cached = lastPushes.get(key)
+  if (cached !== undefined) return cached
+  const at = await tolerant(limitedGet(azureIterationsUrl(item), token).then(azureLastPush), '')
+  if (at) lastPushes.set(key, at)
+  return at
+}
+
+async function checksOf(
+  item: ReviewItem,
+  projectIds: Map<string, string>,
+  pushed: Promise<string>,
+  token: string
+): Promise<ReviewChecks | null> {
+  const projectId = projectIds.get(azureItemProject(item))
+  if (!projectId) return null
+  const key = `${item.key}@${item.headSha}`
+  const settled = settledChecks.get(key)
+  if (settled && Date.now() - settled.at < settledChecksTtlMs) return settled.checks
+  const checks = await limitedGet(evaluationsUrl(item.source, projectId, item.number), token)
+    .then(azureChecks)
+    .catch(() => undefined)
+  if (checks === undefined) {
+    settledChecks.delete(key)
+    return null
+  }
+  if (checks === 'passed' || (checks === null && quietSince(await pushed))) {
+    settledChecks.set(key, { at: Date.now(), checks })
+  } else settledChecks.delete(key)
+  return checks
+}
+
+function quietSince(pushedAt: string): boolean {
+  const at = Date.parse(pushedAt)
+  return !Number.isNaN(at) && Date.now() - at > noChecksQuietMs
+}
+
+function withAzureDetails(
+  items: ReviewItem[],
+  projectIds: Map<string, string>,
+  token: string
+): Promise<ReviewItem[]> {
   return Promise.all(
     items.map(async (item) => {
-      const key = `${item.key}@${item.headSha}`
-      const cached = lastPushes.get(key)
-      if (cached !== undefined) return withActivity(item, cached)
-      const at = await tolerant(limitedGet(azureIterationsUrl(item), token).then(azureLastPush), '')
-      if (at) lastPushes.set(key, at)
-      return withActivity(item, at)
+      const pushed = lastPush(item, token)
+      const [at, checks] = await Promise.all([pushed, checksOf(item, projectIds, pushed, token)])
+      return { ...withActivity(item, at), checks }
     })
   )
 }
@@ -406,14 +473,18 @@ async function reviewerPulls(
   origin: string,
   reviewerId: string,
   token: string,
+  since: Date | null,
   criterion: AzurePullCriterion = 'reviewerId'
 ): Promise<ReviewerPulls> {
   const pulls: ReturnType<typeof listOf> = []
   for (let page = 0; page < maxReviewerPages; page++) {
     const batch = listOf(
-      await limitedGet(azurePullsUrl(origin, criterion, reviewerId, page * reviewerPageSize), token)
+      await limitedGet(
+        azurePullsUrl(origin, criterion, reviewerId, since, page * reviewerPageSize),
+        token
+      )
     )
-    pulls.push(...batch)
+    pulls.push(...createdSince(batch, since))
     if (batch.length < reviewerPageSize) return { pulls, truncated: false }
   }
   return { pulls, truncated: true }
@@ -425,15 +496,19 @@ async function azureItems(
   token: string
 ): Promise<SourceResult> {
   const me = await azureMe(origin, token)
-  const mine = await reviewerPulls(origin, me, token)
-  const authoredLookup = reviewerPulls(origin, me, token, 'creatorId').catch((error: unknown) =>
-    azureDenied(error) ? ('denied' as const) : errorText(error)
+  const since = activeReviewCutoff()
+  const mine = await reviewerPulls(origin, me, token, since).catch(async (error: unknown) => {
+    if (!azureDenied(error)) throw error
+    throw (await expiredToken(origin, token)) ?? refusedScope(error)
+  })
+  const authoredLookup = reviewerPulls(origin, me, token, null, 'creatorId').catch(
+    (error: unknown) => (azureDenied(error) ? ('denied' as const) : errorText(error))
   )
   const { groups, note } = await requiredGroups(origin, projects, me, token)
   const searched = groups.slice(0, maxGroupSearches)
   const answers = await Promise.all(
     searched.map((group) =>
-      reviewerPulls(origin, group.id, token).catch((error: unknown) =>
+      reviewerPulls(origin, group.id, token, since).catch((error: unknown) =>
         azureDenied(error) ? ('denied' as const) : null
       )
     )
@@ -445,11 +520,15 @@ async function azureItems(
   }
   const others = answers.map((answer) => (answer === 'denied' ? null : answer))
   const pulls = [...mine.pulls, ...others.flatMap((list) => list?.pulls ?? [])]
+  const projectIds = azureProjectIds([
+    ...pulls,
+    ...(typeof authored === 'string' ? [] : authored.pulls)
+  ])
   const [items, mineItems] = await Promise.all([
-    withLastPush(azureReviewItems(origin, pulls, me, groups), token),
+    withAzureDetails(azureReviewItems(origin, pulls, me, groups), projectIds, token),
     typeof authored === 'string'
       ? []
-      : withLastPush(azureAuthoredItems(origin, authored.pulls, me), token)
+      : withAzureDetails(azureAuthoredItems(origin, authored.pulls, me), projectIds, token)
   ])
   const notes: ReviewSourceError[] = note ? [note] : []
   if (typeof authored === 'string')
@@ -517,6 +596,39 @@ interface CachedSource {
 }
 
 const sourceResults = new Map<string, CachedSource>()
+export interface LastGood {
+  at: number
+  result: SourceResult
+}
+
+const lastGood = new Map<string, LastGood>()
+
+export function readAge(ms: number): string {
+  const minutes = Math.floor(ms / 60_000)
+  if (minutes < 1) return 'less than a minute ago'
+  if (minutes < 60) return `${minutes} min ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} h ago`
+  return `${Math.floor(hours / 24)} d ago`
+}
+
+export function withLastGood(
+  result: SourceResult,
+  previous?: LastGood,
+  now = Date.now()
+): SourceResult {
+  if (!result.error || !previous) return result
+  return {
+    items: previous.result.items,
+    mine: previous.result.mine,
+    notes: previous.result.notes,
+    error: {
+      ...result.error,
+      detail:
+        `${result.error.detail ?? ''}\n\nShowing the pull requests from the last successful read, ${readAge(now - previous.at)}.`.trim()
+    }
+  }
+}
 
 function sourceKey(source: ReviewSource): string {
   return source.kind === 'github'
@@ -528,9 +640,13 @@ function sourceResult(source: ReviewSource, force: boolean): Promise<SourceResul
   const key = sourceKey(source)
   const cached = sourceResults.get(key)
   if (!force && cached && Date.now() < cached.until) return cached.result
+  const read = source.kind === 'github' ? githubSource(source.host) : azureSource(source)
   const entry: CachedSource = {
     until: Infinity,
-    result: source.kind === 'github' ? githubSource(source.host) : azureSource(source)
+    result: read.then((result) => {
+      if (!result.error) lastGood.set(key, { at: Date.now(), result })
+      return withLastGood(result, lastGood.get(key))
+    })
   }
   sourceResults.set(key, entry)
   void entry.result.then((result) => {
@@ -539,15 +655,20 @@ function sourceResult(source: ReviewSource, force: boolean): Promise<SourceResul
   return entry.result
 }
 
-export async function reviewQueue(force: boolean): Promise<ReviewQueueResult> {
-  if (force) {
+export async function reviewQueue(reload: ReviewReload): Promise<ReviewQueueResult> {
+  const force = reload !== 'cached'
+  if (reload === 'refresh') {
+    forgetAzureTokens()
     azureUsers.clear()
     azureRequired.clear()
     projectPolicies.clear()
+    settledChecks.clear()
+    lastGood.clear()
   }
   const listed = await sources(force)
   const keys = new Set(listed.map(sourceKey))
   for (const key of sourceResults.keys()) if (!keys.has(key)) sourceResults.delete(key)
+  for (const key of lastGood.keys()) if (!keys.has(key)) lastGood.delete(key)
   const results = await Promise.all(listed.map((source) => sourceResult(source, force)))
   const mock =
     !app.isPackaged && process.env.SNOW_REVIEW_MOCK
@@ -633,7 +754,9 @@ export function disposeReviewWatcher(): void {
 export function registerReviewHandlers(): void {
   writeDefaultConfig(reviewsPath(), `${JSON.stringify({ seen: {} }, null, 2)}\n`)
   stopWatching = watchConfigFile(reviewsPath(), () => broadcast('reviews:seenChanged', readSeen()))
-  ipcMain.handle('reviews:list', (_event, force: unknown) => reviewQueue(force === true))
+  ipcMain.handle('reviews:list', (_event, reload: unknown) =>
+    reviewQueue(reload === 'recheck' || reload === 'refresh' ? reload : 'cached')
+  )
   ipcMain.handle('reviews:seen', () => readSeen())
   ipcMain.handle('reviews:markSeen', (_event, key: unknown, headSha: unknown) => {
     if (typeof key !== 'string' || !key || typeof headSha !== 'string') return

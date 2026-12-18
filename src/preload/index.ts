@@ -24,7 +24,7 @@ import type {
 import type { BrowserBounds, BrowserState } from '../main/browser'
 import type { WorkflowList, WorkflowOverview, WorkflowResult } from '../main/workflowTypes'
 import type { PullRequestStatus } from '../main/pullRequestTypes'
-import type { ReviewQueueResult, ReviewSeenMap } from '../main/reviewTypes'
+import type { ReviewQueueResult, ReviewReload, ReviewSeenMap } from '../main/reviewTypes'
 import type { ThemeResult } from '../main/theme'
 import type { ThemeInstallResult } from '../main/themeInstall'
 import type { AgentsResult } from '../main/agents'
@@ -283,7 +283,8 @@ const pullRequests = {
 }
 
 const reviews = {
-  list: (force?: boolean): Promise<ReviewQueueResult> => ipcRenderer.invoke('reviews:list', force),
+  list: (reload: ReviewReload = 'cached'): Promise<ReviewQueueResult> =>
+    ipcRenderer.invoke('reviews:list', reload),
   seen: (): Promise<ReviewSeenMap> => ipcRenderer.invoke('reviews:seen'),
   markSeen: (key: string, headSha: string): Promise<void> =>
     ipcRenderer.invoke('reviews:markSeen', key, headSha),

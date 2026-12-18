@@ -64,7 +64,7 @@ function ReviewQueue({
   handoff,
   onOpenUrl
 }: ReviewQueueProps): React.JSX.Element {
-  const { result, loading, seen, refresh, markSeen } = useReviewQueue(active)
+  const { result, loading, seen, refresh, recheck, markSeen } = useReviewQueue(active)
   const [selected, setSelected] = useState<string | null>(null)
   const [browserUrl, setBrowserUrl] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState<ReadonlySet<ReviewSectionKey>>(() => new Set())
@@ -106,7 +106,7 @@ function ReviewQueue({
     mine,
     show,
     select: setSelected,
-    refresh
+    refresh: recheck
   })
 
   const open = (item: ReviewItem): void => {

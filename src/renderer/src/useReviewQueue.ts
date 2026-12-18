@@ -3,11 +3,16 @@ import type { ReviewQueueResult, ReviewSeenMap } from '@renderer/reviewModel'
 
 const pollMs = 60_000
 
+type ReviewReload = NonNullable<Parameters<typeof window.api.reviews.list>[0]>
+
+const reloadRank: Record<ReviewReload, number> = { cached: 0, recheck: 1, refresh: 2 }
+
 export interface ReviewQueueState {
   result: ReviewQueueResult | null
   loading: boolean
   seen: ReviewSeenMap
   refresh: () => void
+  recheck: () => void
   markSeen: (key: string, headSha: string) => void
 }
 
@@ -15,7 +20,7 @@ export function useReviewQueue(active: boolean): ReviewQueueState {
   const [result, setResult] = useState<ReviewQueueResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [seen, setSeen] = useState<ReviewSeenMap>({})
-  const loadRef = useRef<(force: boolean) => void>(() => undefined)
+  const loadRef = useRef<(reload: ReviewReload) => void>(() => undefined)
 
   useEffect(() => {
     let stopped = false
@@ -36,30 +41,29 @@ export function useReviewQueue(active: boolean): ReviewQueueState {
     if (!active) return
     let stopped = false
     let running = false
-    let forceNext = false
-    const load = async (force: boolean): Promise<void> => {
+    let next: ReviewReload = 'cached'
+    const load = async (reload: ReviewReload): Promise<void> => {
       if (running) {
-        forceNext ||= force
+        if (reloadRank[reload] > reloadRank[next]) next = reload
         return
       }
       running = true
       setLoading(true)
       try {
-        const next = await window.api.reviews.list(force).catch(() => null)
-        if (!stopped && next) setResult(next)
+        const answer = await window.api.reviews.list(reload).catch(() => null)
+        if (!stopped && answer) setResult(answer)
       } finally {
         running = false
         if (!stopped) setLoading(false)
       }
-      if (forceNext && !stopped) {
-        forceNext = false
-        void load(true)
-      }
+      const queued = next
+      next = 'cached'
+      if (queued !== 'cached' && !stopped) void load(queued)
     }
-    loadRef.current = (force) => void load(force)
-    void load(false)
-    const timer = setInterval(() => void load(false), pollMs)
-    const onFocus = (): void => void load(false)
+    loadRef.current = (reload) => void load(reload)
+    void load('cached')
+    const timer = setInterval(() => void load('cached'), pollMs)
+    const onFocus = (): void => void load('cached')
     window.addEventListener('focus', onFocus)
     return () => {
       stopped = true
@@ -69,7 +73,8 @@ export function useReviewQueue(active: boolean): ReviewQueueState {
     }
   }, [active])
 
-  const refresh = useCallback(() => loadRef.current(true), [])
+  const refresh = useCallback(() => loadRef.current('refresh'), [])
+  const recheck = useCallback(() => loadRef.current('recheck'), [])
 
   const markSeen = useCallback((key: string, headSha: string) => {
     setSeen((prev) =>
@@ -80,5 +85,5 @@ export function useReviewQueue(active: boolean): ReviewQueueState {
     void window.api.reviews.markSeen(key, headSha).catch(() => undefined)
   }, [])
 
-  return { result, loading, seen, refresh, markSeen }
+  return { result, loading, seen, refresh, recheck, markSeen }
 }

@@ -54,9 +54,9 @@ export function threadsUrl(repo: AzureRepo, id: number): string {
   return `${repositoryApi(repo)}/pullRequests/${id}/threads?${apiVersion}`
 }
 
-export function evaluationsUrl(repo: AzureRepo, projectId: string, id: number): string {
+export function evaluationsUrl(origin: string, projectId: string, id: number): string {
   const artifact = encodeURIComponent(`vstfs:///CodeReview/CodeReviewId/${projectId}/${id}`)
-  return `${repo.origin}/${repo.project}/_apis/policy/evaluations?artifactId=${artifact}&api-version=7.1-preview.1`
+  return `${origin}/${encodeURIComponent(projectId)}/_apis/policy/evaluations?artifactId=${artifact}&api-version=7.1-preview.1`
 }
 
 type Json = Record<string, unknown>
@@ -127,6 +127,22 @@ export function policyChecks(evaluations: Json[]): PullRequestCheck[] {
     checks.push({ name, state })
   }
   return checks
+}
+
+const ciPolicyTypes = new Set([
+  '0609b952-1397-4640-95ec-e00a01b2c241',
+  'cbdc66da-9728-4af8-aada-9a5a32e4a226'
+])
+
+export function ciPolicy(evaluation: Json): boolean {
+  const type = record(record(evaluation.configuration)?.type)
+  return ciPolicyTypes.has(text(type?.id).toLowerCase())
+}
+
+export function checksRollup(checks: PullRequestCheck[]): PullRequestCheckState | null {
+  if (checks.some((check) => check.state === 'failed')) return 'failed'
+  if (checks.some((check) => check.state === 'pending')) return 'pending'
+  return checks.length > 0 ? 'passed' : null
 }
 
 export function openThreads(threads: Json[]): number {

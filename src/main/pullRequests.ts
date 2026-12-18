@@ -3,6 +3,7 @@ import { ipcMain, net } from 'electron'
 import {
   authorization,
   azureRepoOf,
+  checksRollup,
   detailKey,
   evaluationsUrl,
   listOf,
@@ -39,6 +40,18 @@ class ForbiddenError extends Error {}
 
 export function azureDenied(error: unknown): boolean {
   return error instanceof ForbiddenError || error instanceof AuthError
+}
+
+export function refusedToken(error: unknown): Error {
+  return error instanceof AuthError ? error : new AuthError(errorText(error))
+}
+
+export function refusedScope(error: unknown): unknown {
+  return error instanceof AuthError
+    ? new ForbiddenError(
+        'Azure DevOps refused this request though the sign-in works: the token may lack the Code (read) scope'
+      )
+    : error
 }
 
 const unsupported: PullRequestStatus = { supported: false, pulls: {} }
@@ -165,6 +178,10 @@ async function azureToken(
   return null
 }
 
+export function forgetAzureTokens(): void {
+  azureTokens.clear()
+}
+
 function tokenKey(origin: string, remote: string): string {
   return `${origin}\n${remote}`
 }
@@ -276,15 +293,14 @@ async function azurePull(
     reused
       ? Promise.resolve(reused.checks)
       : projectId
-        ? azureGet(evaluationsUrl(repo, projectId, id), token).then((body) =>
+        ? azureGet(evaluationsUrl(repo.origin, projectId, id), token).then((body) =>
             policyChecks(listOf(body))
           )
         : Promise.reject()
   ])
   const threads = threadsBody.status === 'fulfilled' ? openThreads(listOf(threadsBody.value)) : null
   const checks = evaluated.status === 'fulfilled' ? evaluated.value : null
-  const passed =
-    checks !== null && checks.length > 0 && checks.every((check) => check.state === 'passed')
+  const passed = checks !== null && checksRollup(checks) === 'passed'
   if (reused) return summarize(repo, pull, checks, threads)
   if (key && passed) azureDetails.set(branchKey, { key, at: Date.now(), checks })
   else azureDetails.delete(branchKey)

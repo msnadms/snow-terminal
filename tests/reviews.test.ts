@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   azureAuthoredItems,
+  azureChecks,
   azureIdentitiesUrl,
+  azureItemProject,
+  azureProjectIds,
   azureMembershipOf,
   azureMembershipUrl,
   azureIterationsUrl,
@@ -12,13 +15,22 @@ import {
   azureRequiredReviewerIds,
   azureReviewItems,
   azureUserId,
+  createdSince,
   githubAuthoredItems,
   githubReviewItems,
+  githubReviewQuery,
   githubReviewTruncated,
   reviewSourcesOf,
   withActivity
 } from '../src/main/reviewItems'
-import { parseSeen, withSeen } from '../src/main/reviewQueue'
+import {
+  parseSeen,
+  readAge,
+  withLastGood,
+  withSeen,
+  type SourceResult
+} from '../src/main/reviewQueue'
+import type { ReviewItem } from '../src/main/reviewTypes'
 
 const origin = 'https://dev.azure.com/org'
 const me = 'AAAA-1'
@@ -208,15 +220,41 @@ describe('Azure DevOps parsing', () => {
   })
 
   it('builds the reviewer and creator queries', () => {
-    expect(azurePullsUrl(origin, 'reviewerId', 'a b')).toBe(
-      'https://dev.azure.com/org/_apis/git/pullrequests?searchCriteria.reviewerId=a%20b&searchCriteria.status=active&$top=100&api-version=7.1'
+    const since = new Date('2026-06-16T00:00:00Z')
+    const created =
+      '&searchCriteria.minTime=2026-06-16T00%3A00%3A00.000Z&searchCriteria.queryTimeRangeType=created'
+    expect(azurePullsUrl(origin, 'reviewerId', 'a b', since)).toBe(
+      `https://dev.azure.com/org/_apis/git/pullrequests?searchCriteria.reviewerId=a%20b&searchCriteria.status=active${created}&$top=100&api-version=7.1`
     )
-    expect(azurePullsUrl(origin, 'reviewerId', 'a', 200)).toBe(
-      'https://dev.azure.com/org/_apis/git/pullrequests?searchCriteria.reviewerId=a&searchCriteria.status=active&$top=100&$skip=200&api-version=7.1'
+    expect(azurePullsUrl(origin, 'reviewerId', 'a', since, 200)).toBe(
+      `https://dev.azure.com/org/_apis/git/pullrequests?searchCriteria.reviewerId=a&searchCriteria.status=active${created}&$top=100&$skip=200&api-version=7.1`
     )
-    expect(azurePullsUrl(origin, 'creatorId', 'a')).toBe(
-      'https://dev.azure.com/org/_apis/git/pullrequests?searchCriteria.creatorId=a&searchCriteria.status=active&$top=100&api-version=7.1'
+    expect(azurePullsUrl(origin, 'creatorId', 'a', null)).toBe(
+      `https://dev.azure.com/org/_apis/git/pullrequests?searchCriteria.creatorId=a&searchCriteria.status=active&$top=100&api-version=7.1`
     )
+  })
+
+  it('keeps every pull request without a cutoff', () => {
+    const pulls = [{ pullRequestId: 1, creationDate: '2020-01-01T00:00:00Z' }]
+    expect(createdSince(pulls, null)).toEqual(pulls)
+  })
+
+  it('drops pull requests created before the cutoff', () => {
+    const since = new Date('2026-06-16T00:00:00Z')
+    const pulls = [
+      { pullRequestId: 1, creationDate: '2026-06-15T23:59:59Z' },
+      { pullRequestId: 2, creationDate: '2026-06-16T00:00:00Z' },
+      { pullRequestId: 3 }
+    ]
+    expect(createdSince(pulls, since).map((pull) => pull.pullRequestId)).toEqual([2, 3])
+  })
+
+  it('limits the GitHub review searches, not your own, to the cutoff', () => {
+    const query = githubReviewQuery(new Date('2026-06-16T12:00:00Z'))
+    expect(query.match(/created:>=2026-06-16 /g)).toHaveLength(2)
+    expect(query).toMatch(/mine: search\(query: "[^"]*author:@me"/)
+    expect(query).not.toMatch(/mine: search\(query: "[^"]*created:/)
+    expect(query).toContain('fragment pull on PullRequest')
   })
 
   it('lists only your own active pull requests as authored, with a review verdict', () => {
@@ -469,6 +507,41 @@ describe('Azure DevOps activity', () => {
     expect(withActivity(item, '2026-11-01T00:00:00.000Z')).toBe(item)
   })
 
+  it('finds each item its project id', () => {
+    const id = '6ce954b1-ce1f-45d1-b94d-e6bf2464ba2c'
+    const pulls = [
+      pull({ reviewers, repository: { name: 'api', project: { name: 'Core Team', id } } }),
+      pull({ pullRequestId: 8, reviewers, repository: { name: 'web', project: { name: 'X' } } })
+    ]
+    const [first, second] = azureReviewItems(origin, pulls, me, [])
+    const ids = azureProjectIds(pulls)
+    expect(ids.get(azureItemProject(first))).toBe(id)
+    expect(ids.get(azureItemProject(second))).toBeUndefined()
+  })
+
+  it('rolls up build and status policies only', () => {
+    const evaluation = (type: string, status: string, isEnabled = true): unknown => ({
+      status,
+      configuration: { isEnabled, type: { id: type } }
+    })
+    const build = '0609b952-1397-4640-95ec-e00a01b2c241'
+    const status = 'CBDC66DA-9728-4AF8-AADA-9A5A32E4A226'
+    const reviewersPolicy = 'fa4e907d-c16b-4a4c-9dfa-4906e5d171dd'
+    expect(azureChecks({ value: [] })).toBeNull()
+    expect(azureChecks({ value: [evaluation(reviewersPolicy, 'queued')] })).toBeNull()
+    expect(
+      azureChecks({ value: [evaluation(build, 'approved'), evaluation(reviewersPolicy, 'queued')] })
+    ).toBe('passed')
+    expect(
+      azureChecks({ value: [evaluation(build, 'approved'), evaluation(status, 'running')] })
+    ).toBe('pending')
+    expect(
+      azureChecks({ value: [evaluation(build, 'rejected'), evaluation(status, 'running')] })
+    ).toBe('failed')
+    expect(azureChecks({ value: [evaluation(build, 'rejected', false)] })).toBeNull()
+    expect(azureChecks({ value: [evaluation(build, 'notApplicable')] })).toBeNull()
+  })
+
   it('compares against GitHub on one time format', () => {
     const [github] = githubReviewItems(
       { data: { direct: { nodes: [githubPull(1)] }, requested: { nodes: [] } } },
@@ -493,5 +566,33 @@ describe('seen state', () => {
     expect(Object.keys(seen)).toHaveLength(500)
     expect(seen.k509).toBeDefined()
     expect(seen.k0).toBeUndefined()
+  })
+})
+
+describe('withLastGood', () => {
+  const item = { key: 'k' } as ReviewItem
+  const good: SourceResult = { items: [item], mine: [], notes: [] }
+  const previous = { at: 0, result: good }
+  const failed: SourceResult = {
+    items: [],
+    error: { source: origin, error: 'Could not read', detail: 'boom' }
+  }
+
+  it('keeps the last successful items beside a failure, saying how old they are', () => {
+    const result = withLastGood(failed, previous, 3 * 3_600_000 + 5_000)
+    expect(result.items).toEqual([item])
+    expect(result.error?.error).toBe('Could not read')
+    expect(result.error?.detail).toMatch(/^boom\n\nShowing .*, 3 h ago\.$/)
+  })
+
+  it('passes a success or a first failure through', () => {
+    expect(withLastGood(good, previous)).toBe(good)
+    expect(withLastGood(failed)).toBe(failed)
+  })
+
+  it('words the age of a read', () => {
+    expect(readAge(30_000)).toBe('less than a minute ago')
+    expect(readAge(5 * 60_000)).toBe('5 min ago')
+    expect(readAge(2 * 86_400_000)).toBe('2 d ago')
   })
 })

@@ -55,6 +55,7 @@ export interface SnowConfig {
   workspaceOrder?: string[]
   externalProtocols?: string[]
   worktreeSetup?: WorktreeSetup[]
+  reviewsSince?: string
 }
 
 export interface SnowconfigResult {
@@ -231,6 +232,52 @@ function validateWorkflowStashProtection(
   return workflowStashProtections.find((protection) => protection === value) ?? null
 }
 
+export const defaultReviewsSince = '6mo'
+
+const reviewAgeUnits: Record<string, (date: Date, n: number) => void> = {
+  d: (date, n) => date.setUTCDate(date.getUTCDate() - n),
+  w: (date, n) => date.setUTCDate(date.getUTCDate() - 7 * n),
+  mo: (date, n) => shiftMonths(date, -n),
+  y: (date, n) => shiftMonths(date, -12 * n)
+}
+
+function shiftMonths(date: Date, months: number): void {
+  const day = date.getUTCDate()
+  date.setUTCDate(1)
+  date.setUTCMonth(date.getUTCMonth() + months)
+  const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate()
+  date.setUTCDate(Math.min(day, last))
+}
+
+export function reviewCutoff(value: string, now: number): Date | null {
+  const cutoff = parseReviewCutoff(value, now)
+  return cutoff && cutoff.getTime() < now ? cutoff : null
+}
+
+function parseReviewCutoff(value: string, now: number): Date | null {
+  const trimmed = value.trim().toLowerCase()
+  const age = /^(\d+)\s*(d|w|mo|y)$/.exec(trimmed)
+  if (age) {
+    const date = new Date(now)
+    reviewAgeUnits[age[2]](date, Number(age[1]))
+    return sinceEpoch(date)
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null
+  const date = new Date(`${trimmed}T00:00:00Z`)
+  return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== trimmed
+    ? null
+    : sinceEpoch(date)
+}
+
+function sinceEpoch(date: Date): Date {
+  return Number.isNaN(date.getTime()) || date.getTime() < 0 ? new Date(0) : date
+}
+
+function validateReviewsSince(raw: unknown, key: string): string | null {
+  const value = validatePresentString(raw, key)
+  return value && reviewCutoff(value, Date.now()) ? value : null
+}
+
 function validateBooleanField(raw: unknown, key: string): boolean | null {
   if (!raw || typeof raw !== 'object') return null
   const value = (raw as Record<string, unknown>)[key]
@@ -287,6 +334,7 @@ interface RawConfig {
   workspaceOrder: string[] | null
   externalProtocols: string[] | null
   worktreeSetup: WorktreeSetup[] | null
+  reviewsSince: string | null
   worktreeSetupSource: unknown
   error: string | null
 }
@@ -310,6 +358,7 @@ function rawConfig(): RawConfig {
       workspaceOrder: validateWorkspaceOrderField(raw, 'workspaceOrder'),
       externalProtocols: validateExternalProtocols(raw, 'externalProtocols'),
       worktreeSetup: validateWorktreeSetup(raw, 'worktreeSetup'),
+      reviewsSince: validateReviewsSince(raw, 'reviewsSince'),
       worktreeSetupSource:
         raw && typeof raw === 'object' ? (raw as Record<string, unknown>).worktreeSetup : undefined,
       error: null
@@ -332,6 +381,7 @@ function rawConfig(): RawConfig {
         workspaceOrder: null,
         externalProtocols: null,
         worktreeSetup: null,
+        reviewsSince: null,
         worktreeSetupSource: undefined,
         error: null
       }
@@ -350,6 +400,7 @@ function rawConfig(): RawConfig {
       workspaceOrder: null,
       externalProtocols: null,
       worktreeSetup: null,
+      reviewsSince: null,
       worktreeSetupSource: undefined,
       error: e.message
     }
@@ -373,6 +424,7 @@ function readSnowconfig(): SnowconfigResult {
     workspaceOrder,
     externalProtocols,
     worktreeSetup,
+    reviewsSince,
     error
   } = rawConfig()
   return {
@@ -390,7 +442,8 @@ function readSnowconfig(): SnowconfigResult {
       ...(layout ? { layout } : {}),
       ...(workspaceOrder?.length ? { workspaceOrder } : {}),
       ...(externalProtocols?.length ? { externalProtocols } : {}),
-      ...(worktreeSetup?.length ? { worktreeSetup } : {})
+      ...(worktreeSetup?.length ? { worktreeSetup } : {}),
+      ...(reviewsSince ? { reviewsSince } : {})
     },
     path: file,
     error
@@ -407,6 +460,11 @@ export function activeThemeName(): string {
 
 export function activeCommitAgent(): CommitAgent {
   return rawConfig().commitAgent ?? 'claude'
+}
+
+export function activeReviewCutoff(now = Date.now()): Date {
+  const since = rawConfig().reviewsSince ?? defaultReviewsSince
+  return reviewCutoff(since, now) ?? (reviewCutoff(defaultReviewsSince, now) as Date)
 }
 
 export function activeWorkflowStashProtection(): WorkflowStashProtection {
@@ -547,6 +605,7 @@ function writeConfig(next: Omit<RawConfig, 'error'>): SnowconfigResult {
     if (next.layout) data.layout = next.layout
     if (next.workspaceOrder?.length) data.workspaceOrder = next.workspaceOrder
     if (next.externalProtocols?.length) data.externalProtocols = next.externalProtocols
+    if (next.reviewsSince) data.reviewsSince = next.reviewsSince
     if (next.worktreeSetupSource !== undefined)
       data.worktreeSetup = next.worktreeSetupSource as WorktreeSetup[]
     fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`)
@@ -572,6 +631,7 @@ function mutateConfig(mutate: (cfg: Omit<RawConfig, 'error'>) => boolean): Snowc
     workspaceOrder,
     externalProtocols,
     worktreeSetup,
+    reviewsSince,
     worktreeSetupSource,
     error
   } = rawConfig()
@@ -591,6 +651,7 @@ function mutateConfig(mutate: (cfg: Omit<RawConfig, 'error'>) => boolean): Snowc
     workspaceOrder,
     externalProtocols,
     worktreeSetup,
+    reviewsSince,
     worktreeSetupSource
   }
   if (!mutate(cfg)) return readSnowconfig()

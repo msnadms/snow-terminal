@@ -324,7 +324,8 @@ lists the pull requests waiting on your review across every forge snow knows abo
 browser that clicking a row navigates (`browser:navigate`), so stepping through the queue (click, or
 `j`/`k`/arrows while the list has focus) never opens tabs. Like the workspace manager it is a singleton
 mounted for the app's life that polls only while showing. Its browser uses the fixed id `0`, which no
-tab id ever takes. The list's width is `.snowconfig` `layout.reviewWidth`.
+tab id ever takes. The list's width is `.snowconfig` `layout.reviewWidth`. As on the home page, the side panel and its
+restore button are hidden while Reviews shows.
 
 `reviews:list` (`reviewQueue.ts`) finds its sources itself: the registry's repos plus every preset
 `cwd`, each through `discoveryState` (so a parent folder contributes its child repos), then each
@@ -335,8 +336,19 @@ Azure item, so an org cloned both ways neither sweeps twice nor lists each pull 
 cache for five minutes and each source's result for `queueTtlMs` (`errorTtlMs` when it carries an
 error, so one unreachable host costs a retry every few seconds rather than disabling the cache for
 every source), counted from when the sweep settles — an in-flight sweep is always shared, however
-long it runs; the Refresh button forces both, and one pressed mid-poll runs once the poll lands. The row menu hides the browser view while open, since
+long it runs. `reviews:list` takes a `ReviewReload`: `recheck` bypasses both caches, and `refresh`
+(the Refresh button alone) also drops the cached Azure tokens, the per-organization caches, the
+settled check badges and every source's last good read; one
+asked mid-poll runs once the poll lands, the stronger of two queued asks winning. A source that fails after a successful read keeps listing that
+read's pull requests (`withLastGood`) beside its error, saying how old that read is, so one bad sweep never empties the list. The row menu hides the browser view while open, since
 the native view draws over any DOM menu that strays past the list.
+
+Every review search skips pull requests created before `activeReviewCutoff()`,
+from `.snowconfig`'s `reviewsSince` (default `6mo`): GitHub through `created:>=<date>` in each query,
+Azure through `searchCriteria.minTime` with `queryTimeRangeType=created`, and its pages are filtered
+by `creationDate` again (`createdSince`) in case a server ignores the criterion. A relative age is
+re-read each sweep, so the window slides. The Mine searches take no cutoff: your own open pull
+request is listed however old, which the action bar's hand-off relies on.
 
 **GitHub** is one `gh api graphql` per host with two searches: `user-review-requested:@me` (direct)
 and `review-requested:@me` (which adds team requests). A hit only in the second is a team request,
@@ -350,7 +362,10 @@ a pull request on its own. Teams or groups requested by hand are deliberately no
 reviewer-pulls call runs **before** the group lookup: once it has answered, the token is proven. A
 401 or 403 later in the lookup or a group search is still checked once against `connectionData`
 (`expiredToken`), since an hour-long JWT can expire mid-sweep: if that call is refused too, the error
-is rethrown into `withAzureToken`'s retry; otherwise it is a missing scope. `lookupRequiredGroups` reads the Required reviewers policies
+is rethrown into `withAzureToken`'s retry; otherwise it is a missing scope. A refusal there, by 403 as
+much as 401, is converted to the sign-in failure (`refusedToken`) that `withAzureToken` retries, and
+the same check guards `azureMe` and your own reviewer search, since only a sign-in failure drops the
+cached token. `lookupRequiredGroups` reads the Required reviewers policies
 (`policy/configurations?policyType=fd2167ab-…`, enabled and not deleted) of each project you have
 cloned — `reviewSourcesOf` collects every remote's project per organization into the source's
 `projects`, decoded and deduped case-insensitively, rather than listing the org's projects, so a
@@ -409,7 +424,8 @@ request lands upstream, and an Azure remote without a project segment redirects 
 only once the browser has shown a page that is not a pull request — the previous page's own loading
 events would otherwise read as the new pull request. `sameRef` therefore compares name and number;
 `findPullRequest` prefers an exact repository match. A template `snow.pullRequestUrl` sets no
-`forge`, so it opens a tab as before. The pending row then waits for the sweep, forcing a refresh at
+`forge`, so it opens a tab as before. The pending row then waits for the sweep, forcing a `recheck` (never
+a `refresh`, which would fetch every Azure token again on each retry) at
 3, 10, 30 and 60 s (GitHub's `author:@me` search lags creation) while Reviews is showing, restarting
 on return, and gives way to the real row, selected, once a match appears in `mine`. After 90 s it
 settles as `not in your list` (someone else's pull request, or a repo no source covers) but still
@@ -423,7 +439,15 @@ opening one does not move it under the pointer. `activityAt` is an ISO string no
 forges so they compare as one list: GitHub's `updatedAt`, and for Azure (whose pull request list has
 no update time) the later of `creationDate` and the newest iteration's `createdDate` — the last push.
 That needs one iterations call per pull request, cached on key + head commit (`lastPushes`), so it is
-paid only when the head moves; a failed call falls back to `creationDate` and is not cached. `reviewModel.ts` holds the pure sectioning (you,
+paid only when the head moves; a failed call falls back to `creationDate` and is not cached. An
+Azure row's check badge comes from one policy evaluations call per pull request beside it
+(`azureChecks`: the same `evaluationsUrl` and `policyChecks` as `pr:status`, filtered by `ciPolicy`
+and folded by `checksRollup`), rolled up from **Build and Status policies only** — GitHub's `statusCheckRollup`
+is CI alone, and a reviewer or comment policy would read pending on every row waiting for you. A
+passed answer is reused per key + head commit for five minutes, as `pr:status` does, and so is an
+answer with no CI policy at all once the last push is ten minutes old (before that it may be a build
+not queued yet); anything else is re-asked each sweep, and a failed call shows no badge and is not
+cached. `reviewModel.ts` holds the pure sectioning (you,
 teams) and keyboard stepping.
 
 With `SNOW_REVIEW_MOCK` set in an unpackaged build, every sweep also appends `mockReviews()`
@@ -516,7 +540,7 @@ whenever `blocked` is non-empty (piping an ignored file to the CLI is the exact 
 Session presets and app settings, as JSON:
 `{ presets: { name, cwd, default?, commands?, startupCommand?, splits?, paneRatios?, hidden? }[],
 name?, startupCommand?, commitAgent?, gradients?, theme?, tourSeen?, hooksPrompted?,
-workflowStashProtection?, keybinds?, layout?, externalProtocols?, worktreeSetup? }`.
+workflowStashProtection?, keybinds?, layout?, externalProtocols?, worktreeSetup?, reviewsSince? }`.
 
 Entries missing a string `name`/`cwd` are dropped; a leading `~` in `cwd` expands **only on read**.
 
@@ -536,6 +560,10 @@ Entries missing a string `name`/`cwd` are dropped; a leading `~` in `cwd` expand
   normalizes both; anything else is dropped on read.
 - `worktreeSetup` — `{ repo, copy?, run? }[]`, hand-edited, matched to a repo's main worktree root
   through `samePath`. See _Worktree setup_.
+- `reviewsSince` — hand-edited cutoff for the Reviews page: a relative age (`90d`, `2w`, `6mo`, `1y`)
+  or a fixed `YYYY-MM-DD` date, parsed by `reviewCutoff`. A month or year age clamps to the end of a
+  shorter month. Unparseable values, and a cutoff not in the past (`0d`, a future date), are dropped
+  on read, so the default `6mo` applies. See _Review queue_.
 - `tourSeen` / `hooksPrompted` — one-time flags. They live here **deliberately instead of renderer
   `localStorage`**: a sync `localStorage.getItem` on the startup path was observed blocking the
   renderer for ~5 s while Chromium's DOM-Storage backend opened. No renderer code touches

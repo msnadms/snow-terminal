@@ -45,6 +45,8 @@ const kindIcons: Record<Exclude<Tab['kind'], 'shell' | 'file'>, string> = {
   diff: '\u{f044}'
 }
 
+const keepFocus = (e: React.MouseEvent): void => e.preventDefault()
+
 function sortListOf(id: string): SortList | null {
   if (id === 'top') return { kind: 'top' }
   const at = id.indexOf(':')
@@ -307,6 +309,7 @@ function TabBar({
     <div className="tabbar">
       <button
         className={`tab-home${activeId === 'home' ? ' tab-active' : ''}`}
+        onMouseDown={keepFocus}
         onClick={() => onSelect('home')}
         title="Home"
       >
@@ -314,6 +317,7 @@ function TabBar({
       </button>
       <button
         className={`tab-workflows${activeId === 'workflows' ? ' tab-active' : ''}`}
+        onMouseDown={keepFocus}
         onClick={onOpenWorkflows}
         title="Workspaces"
       >
@@ -321,6 +325,7 @@ function TabBar({
       </button>
       <button
         className={`tab-workflows tab-reviews${activeId === 'reviews' ? ' tab-active' : ''}`}
+        onMouseDown={keepFocus}
         onClick={onOpenReviews}
         title="Reviews"
       >

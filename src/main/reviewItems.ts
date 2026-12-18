@@ -1,4 +1,11 @@
-import { azureRepoOf } from './azureDevOps'
+import {
+  azureRepoOf,
+  checksRollup,
+  ciPolicy,
+  listOf,
+  policyChecks,
+  projectIdOf
+} from './azureDevOps'
 import { webUrl } from './forge'
 import { githubFailure, githubRepoOf } from './github'
 import type { ReviewChecks, ReviewItem, ReviewRequest, ReviewVerdict } from './reviewTypes'
@@ -87,20 +94,24 @@ export function reviewSourcesOf(remotes: { cwd: string; remote: string }[]): Rev
   return [...github.values(), ...azure.values()]
 }
 
-const searchFilter = 'is:pr is:open archived:false sort:updated-desc'
-
 export const githubSearchSize = 50
 
-export const githubReviewQuery = `query {
-direct: search(query: "${searchFilter} user-review-requested:@me", type: ISSUE, first: ${githubSearchSize}) { issueCount nodes { ...pull } }
-requested: search(query: "${searchFilter} review-requested:@me", type: ISSUE, first: ${githubSearchSize}) { issueCount nodes { ...pull } }
-mine: search(query: "${searchFilter} author:@me", type: ISSUE, first: ${githubSearchSize}) { issueCount nodes { ...pull } }
-}
-fragment pull on PullRequest { number title url isDraft updatedAt headRefOid reviewDecision
+const githubPullFragment = `fragment pull on PullRequest { number title url isDraft updatedAt headRefOid reviewDecision
 author { login }
 repository { nameWithOwner }
 reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on Team { name } } } }
 commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`
+
+export function githubReviewQuery(since: Date): string {
+  const open = 'is:pr is:open archived:false sort:updated-desc'
+  const filter = `${open} created:>=${since.toISOString().slice(0, 10)}`
+  return `query {
+direct: search(query: "${filter} user-review-requested:@me", type: ISSUE, first: ${githubSearchSize}) { issueCount nodes { ...pull } }
+requested: search(query: "${filter} review-requested:@me", type: ISSUE, first: ${githubSearchSize}) { issueCount nodes { ...pull } }
+mine: search(query: "${open} author:@me", type: ISSUE, first: ${githubSearchSize}) { issueCount nodes { ...pull } }
+}
+${githubPullFragment}`
+}
 
 const rollupStates: Record<string, ReviewChecks> = {
   SUCCESS: 'passed',
@@ -220,10 +231,22 @@ export function azurePullsUrl(
   origin: string,
   criterion: AzurePullCriterion,
   id: string,
+  since: Date | null,
   skip = 0
 ): string {
   const page = skip > 0 ? `&$skip=${skip}` : ''
-  return `${origin}/_apis/git/pullrequests?searchCriteria.${criterion}=${encodeURIComponent(id)}&searchCriteria.status=active&$top=${reviewerPageSize}${page}&api-version=7.1`
+  const created = since
+    ? `&searchCriteria.minTime=${encodeURIComponent(since.toISOString())}&searchCriteria.queryTimeRangeType=created`
+    : ''
+  return `${origin}/_apis/git/pullrequests?searchCriteria.${criterion}=${encodeURIComponent(id)}&searchCriteria.status=active${created}&$top=${reviewerPageSize}${page}&api-version=7.1`
+}
+
+export function createdSince(pulls: Json[], since: Date | null): Json[] {
+  if (!since) return pulls
+  return pulls.filter((pull) => {
+    const created = Date.parse(text(pull.creationDate))
+    return Number.isNaN(created) || created >= since.getTime()
+  })
 }
 
 export function azureUserId(body: unknown): string | null {
@@ -379,6 +402,24 @@ export function azureIterationsUrl(item: ReviewItem): string {
   const project = encodeURIComponent(item.repo.slice(0, slash))
   const name = encodeURIComponent(item.repo.slice(slash + 1))
   return `${item.source}/${project}/_apis/git/repositories/${name}/pullRequests/${item.number}/iterations?api-version=7.1`
+}
+
+export function azureProjectIds(pulls: Json[]): Map<string, string> {
+  const ids = new Map<string, string>()
+  for (const pull of pulls) {
+    const name = text(record(record(pull.repository)?.project)?.name)
+    const id = projectIdOf(pull)
+    if (name && id) ids.set(name.toLowerCase(), id)
+  }
+  return ids
+}
+
+export function azureItemProject(item: ReviewItem): string {
+  return item.repo.slice(0, item.repo.indexOf('/')).toLowerCase()
+}
+
+export function azureChecks(body: unknown): ReviewChecks | null {
+  return checksRollup(policyChecks(listOf(body).filter(ciPolicy)))
 }
 
 export function azureLastPush(body: unknown): string {

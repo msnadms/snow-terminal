@@ -70,8 +70,8 @@ describe('azureRepoOf', () => {
     expect(pullsUrl(repo, 'feat/a b', 'active')).toContain(
       '/org/Proj/_apis/git/repositories/repo/pullrequests?searchCriteria.sourceRefName=refs%2Fheads%2Ffeat%2Fa%20b&searchCriteria.status=active&'
     )
-    expect(evaluationsUrl(repo, 'p-id', 7)).toContain(
-      'artifactId=vstfs%3A%2F%2F%2FCodeReview%2FCodeReviewId%2Fp-id%2F7'
+    expect(evaluationsUrl(repo.origin, 'p-id', 7)).toBe(
+      'https://dev.azure.com/org/p-id/_apis/policy/evaluations?artifactId=vstfs%3A%2F%2F%2FCodeReview%2FCodeReviewId%2Fp-id%2F7&api-version=7.1-preview.1'
     )
   })
 })

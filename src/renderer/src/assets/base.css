@@ -43,6 +43,13 @@ ul {
   list-style: none;
 }
 
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
 body {
   min-height: 100vh;
   color: var(--color-text);
